@@ -1,0 +1,41 @@
+{%- if not messages -%}{{ raise_exception('No messages provided.') }}{%- endif -%}
+{%- if tools or messages|selectattr('role', 'equalto', 'system')|list|length > 0 -%}
+{{- '<|im_start|>system\n' -}}
+{%- if tools -%}
+{{- '# Tools\n\nYou have access to the following functions:\n\n<tools>' -}}
+{%- for tool in tools -%}{{- '\n' + (tool | tojson) -}}{%- endfor -%}
+{{- '\n</tools>\n\nIf you choose to call a function, reply using exactly this format with no suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter>\nvalue\n</parameter>\n</function>\n</tool_call>\n\nRequired parameters must be specified. You may reason before the function call, but never after it.' -}}
+{%- endif -%}
+{%- for message in messages if message.role == 'system' -%}
+{%- if message.content -%}{{- '\n\n' + message.content|string -}}{%- endif -%}
+{%- endfor -%}
+{{- '<|im_end|>\n' -}}
+{%- endif -%}
+{%- for message in messages -%}
+{%- if message.role == 'system' -%}
+{# System messages were merged into the first system block. #}
+{%- elif message.role == 'user' -%}
+{{- '<|im_start|>user\n' + message.content|string + '<|im_end|>\n' -}}
+{%- elif message.role == 'assistant' -%}
+{{- '<|im_start|>assistant\n' -}}
+{%- if message.reasoning_content -%}{{- '<think>\n' + message.reasoning_content|string + '\n</think>\n\n' -}}{%- endif -%}
+{%- if message.content -%}{{- message.content|string -}}{%- endif -%}
+{%- if message.tool_calls -%}
+{%- for call in message.tool_calls -%}
+{%- set fn = call.function if call.function is defined else call -%}
+{{- '\n<tool_call>\n<function=' + fn.name + '>\n' -}}
+{%- for key, value in fn.arguments|items -%}
+{{- '<parameter=' + key + '>\n' + (value|string) + '\n</parameter>\n' -}}
+{%- endfor -%}
+{{- '</function>\n</tool_call>' -}}
+{%- endfor -%}
+{%- endif -%}
+{{- '<|im_end|>\n' -}}
+{%- elif message.role == 'tool' -%}
+{{- '<|im_start|>user\n<tool_response>\n' + message.content|string + '\n</tool_response>\n<|im_end|>\n' -}}
+{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+{{- '<|im_start|>assistant\n' -}}
+{%- if enable_thinking is defined and enable_thinking is false -%}{{- '<think>\n\n</think>\n\n' -}}{%- else -%}{{- '<think>\n' -}}{%- endif -%}
+{%- endif -%}

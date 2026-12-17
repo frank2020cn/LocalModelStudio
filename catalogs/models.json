@@ -1,0 +1,86 @@
+{
+  "SchemaVersion": 1,
+  "Models": [
+    {
+      "Id": "qwen3-8b-q4km-official",
+      "DisplayName": "Qwen3-8B Q4_K_M（Qwen 官方 GGUF）",
+      "Family": "Qwen3",
+      "Publisher": "Qwen",
+      "SourceTier": "Official",
+      "BaseModelUrl": "https://huggingface.co/Qwen/Qwen3-8B",
+      "ProvenanceUrl": "https://huggingface.co/Qwen/Qwen3-8B-GGUF",
+      "AuditStatus": "Verified",
+      "CompatibilityNotes": "官方 Q4_K_M GGUF，适合中低配置与 GPU/CPU 混合推理。",
+      "Format": "GGUF",
+      "Quantization": "Q4_K_M",
+      "ParameterCountB": 8,
+      "FileName": "Qwen3-8B-Q4_K_M.gguf",
+      "SizeBytes": 5027783488,
+      "MinimumRamGiB": 12,
+      "RecommendedRamGiB": 16,
+      "RecommendedVramMiB": 6144,
+      "IsMoe": false,
+      "ModelTypes": ["Aligned", "Chinese", "General"],
+      "LicenseUrl": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/main/LICENSE",
+      "Sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+      "IsDownloadEnabled": true,
+      "DownloadUrls": [
+        "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf"
+      ]
+    },
+    {
+      "Id": "qwen3.6-27b-iq4nl-unsloth-community",
+      "DisplayName": "Qwen3.6-27B IQ4_NL（Unsloth 社区量化）",
+      "Family": "Qwen3.6",
+      "Publisher": "Unsloth",
+      "SourceTier": "VerifiedCommunity",
+      "BaseModelUrl": "https://huggingface.co/Qwen/Qwen3.6-27B",
+      "ProvenanceUrl": "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF",
+      "AuditStatus": "Verified",
+      "CompatibilityNotes": "IQ4_NL 社区量化，适合使用 32–64 GiB RAM 进行 CPU/GPU 混合推理；Context 应从 8192 开始。",
+      "Format": "GGUF",
+      "Quantization": "IQ4_NL",
+      "ParameterCountB": 27,
+      "FileName": "Qwen3.6-27B-IQ4_NL.gguf",
+      "SizeBytes": 16071772384,
+      "MinimumRamGiB": 32,
+      "RecommendedRamGiB": 48,
+      "RecommendedVramMiB": 6144,
+      "IsMoe": false,
+      "ModelTypes": ["Chinese", "General"],
+      "LicenseUrl": "https://huggingface.co/Qwen/Qwen3.6-27B/blob/main/LICENSE",
+      "Sha256": "239658ade790aa63812407ad91f6365d845e689009f70d302a59d65e9eec584e",
+      "IsDownloadEnabled": true,
+      "DownloadUrls": [
+        "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-IQ4_NL.gguf"
+      ]
+    },
+    {
+      "Id": "qwen3.6-35b-a3b-iq4nl-local-reference",
+      "DisplayName": "Qwen3.6-35B-A3B IQ4_NL（已验证配置）",
+      "Family": "Qwen",
+      "Publisher": "Community package / local audit",
+      "SourceTier": "LocalAudited",
+      "BaseModelUrl": "https://huggingface.co/Qwen",
+      "ProvenanceUrl": "",
+      "AuditStatus": "RuntimeVerifiedSourceUnresolved",
+      "CompatibilityNotes": "本机已验证 IQ4_NL + CPU MoE expert offload，但下载来源与发布者待核实。",
+      "Format": "GGUF",
+      "Quantization": "IQ4_NL",
+      "ParameterCountB": 35,
+      "FileName": "Qwen3.6-35B-A3B-IQ4_NL.gguf",
+      "SizeBytes": 19779461120,
+      "MinimumRamGiB": 32,
+      "RecommendedRamGiB": 48,
+      "RecommendedVramMiB": 7168,
+      "IsMoe": true,
+      "ModelTypes": ["Uncensored", "Chinese", "General"],
+      "LicenseUrl": "https://huggingface.co/Qwen",
+      "Sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "IsDownloadEnabled": false,
+      "DownloadUrls": [
+        "catalog-placeholder://verified-source-required"
+      ]
+    }
+  ]
+}

@@ -11,6 +11,14 @@ namespace LocalModelStudio.Domain
         public int LogicalProcessors { get; set; }
         public double RamGiB { get; set; }
         public string DisplayAdapterName { get; set; }
+        public List<string> DisplayAdapters { get; private set; }
+        public bool HasNvidiaGpu { get; set; }
+        public bool HasAmdGpu { get; set; }
+        public bool HasIntelGpu { get; set; }
+        public string AmdComputeStatus { get; set; }
+        public string AmdComputeDetail { get; set; }
+        public string IntelComputeStatus { get; set; }
+        public string IntelComputeDetail { get; set; }
         public string GpuName { get; set; }
         public int VramMiB { get; set; }
         public string NvidiaDriver { get; set; }
@@ -22,6 +30,7 @@ namespace LocalModelStudio.Domain
 
         public EnvironmentSnapshot()
         {
+            DisplayAdapters = new List<string>();
             Tools = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Warnings = new List<string>();
         }

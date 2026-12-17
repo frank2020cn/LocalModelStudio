@@ -1,0 +1,1038 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalModel Studio · 本地大模型 Web 控制台</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #e2e8f0;
+      --text: #111827;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --user-bg: #2563eb;
+      --user-text: #ffffff;
+      --ok: #16805c;
+      --ok-soft: #ecfdf5;
+      --warn: #d97706;
+      --warn-soft: #fffbeb;
+      --err: #dc2626;
+      --err-soft: #fef2f2;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+    button, input, textarea, select { font-family: inherit; font-size: inherit; }
+    .app { display: flex; height: 100vh; overflow: hidden; }
+    .sidebar {
+      width: 280px; min-width: 280px; background: var(--surface); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; transition: margin-left 0.2s ease; z-index: 20;
+    }
+    .sidebar.collapsed { margin-left: -280px; }
+    .brand { padding: 16px 16px 12px; border-bottom: 1px solid var(--border); }
+    .brand-title { font-size: 16px; font-weight: 700; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
+    .brand-sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+    .new-chat-wrap { padding: 12px 14px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); cursor: pointer; font-weight: 600; transition: all 0.15s;
+    }
+    .btn:hover:not(:disabled) { background: #f1f5f9; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-danger { background: var(--err); border-color: var(--err); color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: #b91c1c; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+    .btn-block { width: 100%; }
+    .conv-list { flex: 1; overflow-y: auto; padding: 4px 10px 12px; }
+    .conv-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; color: var(--text);
+    }
+    .conv-item:hover { background: var(--surface-muted); }
+    .conv-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .conv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; font-size: 13px; }
+    .conv-del {
+      border: none; background: transparent; color: var(--text-muted); cursor: pointer;
+      padding: 2px 6px; border-radius: 4px; font-size: 13px; opacity: 0.65;
+    }
+    .conv-del:hover { background: var(--err-soft); color: var(--err); opacity: 1; }
+    .sidebar-foot { padding: 12px 14px; border-top: 1px solid var(--border); background: var(--surface-muted); font-size: 12px; }
+    .status-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .pill-ok { background: var(--ok-soft); color: var(--ok); }
+    .pill-warn { background: var(--warn-soft); color: var(--warn); }
+    .pill-err { background: var(--err-soft); color: var(--err); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .model-meta { color: var(--text-muted); line-height: 1.5; word-break: break-all; }
+
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      height: 56px; min-height: 56px; background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 0 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .model-badge {
+      padding: 4px 10px; border-radius: 8px; background: var(--surface-muted); border: 1px solid var(--border);
+      font-size: 12px; color: var(--text); max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    .chat-wrap { flex: 1; overflow-y: auto; padding: 20px 18px; }
+    .chat-inner { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .welcome {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 26px 24px; box-shadow: var(--shadow); margin-top: 24px;
+    }
+    .welcome h2 { margin: 0 0 8px; font-size: 20px; }
+    .welcome p { margin: 0 0 16px; color: var(--text-muted); line-height: 1.6; }
+    .prompt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .prompt-card {
+      text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--surface-muted); cursor: pointer; transition: all 0.15s;
+    }
+    .prompt-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .prompt-card-t { font-weight: 600; margin-bottom: 4px; color: var(--text); }
+    .prompt-card-d { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+
+    .msg-row { display: flex; flex-direction: column; gap: 6px; }
+    .msg-row.user { align-items: flex-end; }
+    .msg-row.assistant { align-items: flex-start; }
+    .msg-role { font-size: 12px; color: var(--text-muted); padding: 0 4px; }
+    .bubble {
+      max-width: 88%; padding: 12px 16px; border-radius: 14px; line-height: 1.65; word-break: break-word;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+    .msg-row.user .bubble {
+      background: var(--user-bg); color: var(--user-text); border-bottom-right-radius: 4px; white-space: pre-wrap;
+    }
+    .msg-row.assistant .bubble {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      border-bottom-left-radius: 4px; width: 100%; max-width: 100%;
+    }
+    .think-box {
+      background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px;
+      margin-bottom: 10px; overflow: hidden;
+    }
+    .think-summary {
+      padding: 7px 12px; font-size: 12px; font-weight: 600; color: #475569; cursor: pointer; user-select: none;
+      background: #f1f5f9; list-style: none;
+    }
+    .think-body { padding: 10px 12px; font-size: 13px; color: #475569; white-space: pre-wrap; border-top: 1px solid #e2e8f0; line-height: 1.55; }
+    .md-body p { margin: 0 0 10px; }
+    .md-body p:last-child { margin-bottom: 0; }
+    .md-body h1, .md-body h2, .md-body h3 { margin: 12px 0 6px; line-height: 1.35; }
+    .md-body ul, .md-body ol { margin: 6px 0 10px 20px; padding: 0; }
+    .md-body li { margin-bottom: 4px; }
+    .md-body blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--accent); background: var(--surface-muted); color: var(--text-muted); }
+    .md-body code { font-family: Consolas, "Cascadia Mono", monospace; background: #f1f5f9; padding: 2px 5px; border-radius: 5px; font-size: 0.92em; }
+    .code-wrap { margin: 10px 0; border-radius: 10px; overflow: hidden; border: 1px solid #1e293b; background: #0f172a; }
+    .code-head {
+      display: flex; align-items: center; justify-content: space-between; padding: 6px 12px;
+      background: #1e293b; color: #cbd5e1; font-size: 12px;
+    }
+    .code-copy { background: transparent; border: 1px solid #475569; color: #e2e8f0; border-radius: 5px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
+    .code-copy:hover { background: #334155; }
+    .code-wrap pre { margin: 0; padding: 12px; overflow-x: auto; color: #f8fafc; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; line-height: 1.5; }
+    .code-wrap pre code { background: transparent; padding: 0; color: inherit; }
+    .md-body table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+    .md-body th, .md-body td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+    .md-body th { background: var(--surface-muted); }
+    .msg-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 4px; }
+    .msg-stat { font-size: 12px; color: var(--text-muted); }
+
+    .composer-wrap { background: var(--surface); border-top: 1px solid var(--border); padding: 12px 18px 14px; }
+    .composer-inner { max-width: 900px; margin: 0 auto; }
+    .composer-box {
+      border: 1px solid #cbd5e1; border-radius: 14px; background: var(--surface);
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.15s;
+    }
+    .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+    #promptInput {
+      width: 100%; border: none; outline: none; resize: none; min-height: 48px; max-height: 190px;
+      line-height: 1.55; color: var(--text); background: transparent;
+    }
+    .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .composer-opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+    .composer-opts select { border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; background: var(--surface-muted); color: var(--text); }
+    .composer-btns { display: flex; align-items: center; gap: 8px; }
+
+    .settings-drawer {
+      width: 320px; min-width: 320px; background: var(--surface); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow-y: auto; padding: 16px; gap: 14px;
+    }
+    .settings-drawer.hidden { display: none; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; font-weight: 600; color: var(--text); display: flex; justify-content: space-between; }
+    .field input[type="text"], .field input[type="password"], .field input[type="number"], .field textarea, .field select {
+      border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; background: var(--surface); color: var(--text);
+    }
+    .field textarea { min-height: 92px; resize: vertical; line-height: 1.5; }
+    .preset-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .hint { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+
+    @media (max-width: 960px) {
+      .sidebar { position: fixed; left: 0; top: 0; bottom: 0; box-shadow: 0 8px 28px rgba(0,0,0,0.12); }
+      .settings-drawer { position: fixed; right: 0; top: 56px; bottom: 0; z-index: 25; box-shadow: -6px 0 24px rgba(0,0,0,0.12); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-title">
+          <span data-i18n="brandTitle">本地大模型 Web 控制台</span>
+        </div>
+        <div class="brand-sub" data-i18n="brandSub">基于 llama.cpp 同源 API 构建 · 离线可用</div>
+      </div>
+      <div class="new-chat-wrap">
+        <button class="btn btn-primary btn-block" id="newChatBtn" data-i18n="newChat">+ 新建对话</button>
+      </div>
+      <div class="conv-list" id="convList"></div>
+      <div class="sidebar-foot">
+        <div class="status-line">
+          <span id="healthPill" class="pill pill-warn"><span class="dot"></span><span id="healthText">检测中…</span></span>
+          <button class="btn btn-sm" id="refreshHealthBtn" data-i18n="refresh">刷新</button>
+        </div>
+        <div class="model-meta" id="sidebarModelInfo">模型：检测中…</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn btn-sm" id="toggleSidebarBtn" title="显示或隐藏会话栏">☰</button>
+          <span class="model-badge" id="topModelBadge">模型：加载中…</span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-sm" id="exportChatBtn" data-i18n="exportMd">导出 Markdown</button>
+          <button class="btn btn-sm" id="langSwitchBtn">中文 / EN</button>
+          <button class="btn btn-sm" id="toggleSettingsBtn" data-i18n="paramsBtn">参数设置</button>
+        </div>
+      </header>
+
+      <div class="chat-wrap" id="chatWrap">
+        <div class="chat-inner" id="chatInner"></div>
+      </div>
+
+      <footer class="composer-wrap">
+        <div class="composer-inner">
+          <div class="composer-box">
+            <textarea id="promptInput" rows="2" placeholder="输入你的问题，按 Enter 发送，Shift+Enter 换行…"></textarea>
+            <div class="composer-bar">
+              <div class="composer-opts">
+                <label>
+                  <span data-i18n="thinkingLabel">思考模式：</span>
+                  <select id="thinkingMode">
+                    <option value="auto" data-i18n="thinkAuto">模型默认</option>
+                    <option value="on" data-i18n="thinkOn">开启思考</option>
+                    <option value="off" data-i18n="thinkOff">直接回答</option>
+                  </select>
+                </label>
+                <span id="enterHint" data-i18n="enterHint">Enter 发送 · Shift+Enter 换行</span>
+              </div>
+              <div class="composer-btns">
+                <button class="btn btn-sm" id="clearChatBtn" data-i18n="clearChat">清空当前对话</button>
+                <button class="btn btn-danger btn-sm" id="stopBtn" style="display:none;" data-i18n="stopGen">停止生成</button>
+                <button class="btn btn-primary btn-sm" id="sendBtn" data-i18n="sendBtn">发送</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <aside class="settings-drawer hidden" id="settingsDrawer">
+      <div class="brand-title">
+        <span data-i18n="settingsTitle">推理与界面设置</span>
+        <button class="btn btn-sm" id="closeSettingsBtn">✕</button>
+      </div>
+      <div class="field">
+        <label><span data-i18n="sysPromptLabel">系统提示词 (System Prompt)</span></label>
+        <div class="preset-row">
+          <button class="btn btn-sm preset-btn" data-preset="general" data-i18n="presetGeneral">通用中文助手</button>
+          <button class="btn btn-sm preset-btn" data-preset="coder" data-i18n="presetCoder">编程专家</button>
+          <button class="btn btn-sm preset-btn" data-preset="concise" data-i18n="presetConcise">精炼总结</button>
+        </div>
+        <textarea id="systemPromptInput"></textarea>
+      </div>
+      <div class="field">
+        <label><span data-i18n="tempLabel">温度 (Temperature)</span><span id="tempVal">0.7</span></label>
+        <input type="range" id="tempInput" min="0" max="1.5" step="0.05" value="0.7" />
+      </div>
+      <div class="field">
+        <label><span data-i18n="topPLabel">核采样 (Top-P)</span><span id="topPVal">0.9</span></label>
+        <input type="range" id="topPInput" min="0.1" max="1" step="0.05" value="0.9" />
+      </div>
+      <div class="field">
+        <label><span data-i18n="maxTokensLabel">单次最大输出 Token (-1 为不限)</span></label>
+        <input type="number" id="maxTokensInput" min="-1" max="131072" step="256" value="-1" />
+      </div>
+      <div class="field">
+        <label style="flex-direction:row;align-items:center;gap:8px;justify-content:flex-start;cursor:pointer;">
+          <input type="checkbox" id="streamInput" checked />
+          <span data-i18n="streamLabel">开启流式逐字输出 (Stream)</span>
+        </label>
+      </div>
+      <div class="field">
+        <label><span data-i18n="apiKeyLabel">API 密钥（仅启用鉴权时填写）</span></label>
+        <input type="password" id="apiKeyInput" placeholder="默认留空即可" />
+      </div>
+      <button class="btn btn-sm" id="resetSettingsBtn" data-i18n="resetSettings">恢复默认参数</button>
+      <div class="hint" data-i18n="settingsHint">所有参数仅保存在本地浏览器 localStorage，不上传到任何外部服务器。</div>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_CONVS = "lms_webui_convs_v1";
+      const STORAGE_SETTINGS = "lms_webui_settings_v1";
+      const I18N = {
+        zh: {
+          pageTitle: "LocalModel Studio · 本地大模型 Web 控制台",
+          brandTitle: "本地大模型 Web 控制台",
+          brandSub: "基于 llama.cpp 同源 API 构建 · 离线可用",
+          newChat: "+ 新建对话",
+          refresh: "刷新",
+          exportMd: "导出 Markdown",
+          paramsBtn: "参数设置",
+          thinkingLabel: "思考模式：",
+          thinkAuto: "模型默认",
+          thinkOn: "开启思考",
+          thinkOff: "直接回答",
+          enterHint: "Enter 发送 · Shift+Enter 换行",
+          clearChat: "清空当前对话",
+          stopGen: "停止生成",
+          sendBtn: "发送",
+          inputPlaceholder: "输入你的问题，按 Enter 发送，Shift+Enter 换行…",
+          settingsTitle: "推理与界面设置",
+          sysPromptLabel: "系统提示词 (System Prompt)",
+          presetGeneral: "通用中文助手",
+          presetCoder: "编程专家",
+          presetConcise: "精炼总结",
+          tempLabel: "温度 (Temperature)",
+          topPLabel: "核采样 (Top-P)",
+          maxTokensLabel: "单次最大输出 Token (-1 为不限)",
+          streamLabel: "开启流式逐字输出 (Stream)",
+          apiKeyLabel: "API 密钥（仅启用鉴权时填写）",
+          resetSettings: "恢复默认参数",
+          settingsHint: "所有参数仅保存在本地浏览器 localStorage，不上传到任何外部服务器。",
+          welcomeTitle: "你好，本地大模型服务已就绪",
+          welcomeDesc: "当前界面直接连接本机 llama-server 同源接口（/v1/chat/completions），完全离线运行。你可以直接提问，或点击下方常用中文示例开始：",
+          roleUser: "你",
+          roleAssistant: "模型助手",
+          copy: "复制",
+          copied: "已复制",
+          copyCode: "复制代码",
+          regen: "重新生成",
+          thinkHeader: "思考过程",
+          thinkDone: "已展开/完成思考",
+          thinkingNow: "正在深度思考…",
+          ready: "服务在线",
+          loadingModel: "模型加载中",
+          offline: "未连接",
+          noConvName: "新对话",
+          deleteConfirm: "确定删除该会话记录？",
+          clearConfirm: "确定清空当前对话中的所有消息吗？",
+          prompts: [
+            { t: "代码编写与排错", d: "用 Python 写一个支持断点续传的文件校验工具，并说明关键异常处理。", p: "请用 Python 写一个支持断点续传和 SHA-256 校验的文件下载函数，并给出关键异常处理说明。" },
+            { t: "中文总结与润色", d: "将技术文档改写得更清晰专业，适合发给团队阅读。", p: "请帮我把下面这段本地部署总结润色为条理清晰、适合团队阅览的中文技术说明：" },
+            { t: "方案对比与分析", d: "对比纯 CPU、CUDA 混合推理与 MoE expert offload 的差异。", p: "请对比本地运行大模型时纯 CPU 推理、NVIDIA CUDA 全显存加载和 MoE 混合推理在速度与显存占用上的差异。" },
+            { t: "快速推理验证", d: "验证当前模型多轮中文响应与推理输出是否正常。", p: "你好！请用简洁的中文介绍你的能力，并给出 3 个你最擅长的应用场景。" }
+          ]
+        },
+        en: {
+          pageTitle: "LocalModel Studio · Local LLM Web Console",
+          brandTitle: "Local LLM Web Console",
+          brandSub: "Same-origin llama.cpp API · 100% Offline",
+          newChat: "+ New Chat",
+          refresh: "Refresh",
+          exportMd: "Export Markdown",
+          paramsBtn: "Settings",
+          thinkingLabel: "Thinking:",
+          thinkAuto: "Model Default",
+          thinkOn: "Enable Thinking",
+          thinkOff: "Direct Answer",
+          enterHint: "Enter to send · Shift+Enter for newline",
+          clearChat: "Clear Chat",
+          stopGen: "Stop",
+          sendBtn: "Send",
+          inputPlaceholder: "Type a message (Enter to send, Shift+Enter for newline)...",
+          settingsTitle: "Inference & UI Settings",
+          sysPromptLabel: "System Prompt",
+          presetGeneral: "Chinese Assistant",
+          presetCoder: "Coding Expert",
+          presetConcise: "Concise Summary",
+          tempLabel: "Temperature",
+          topPLabel: "Top-P",
+          maxTokensLabel: "Max Tokens (-1 = unlimited)",
+          streamLabel: "Enable Streaming (SSE)",
+          apiKeyLabel: "API Key (optional)",
+          resetSettings: "Reset Defaults",
+          settingsHint: "All settings and chats stay locally in browser localStorage.",
+          welcomeTitle: "Local LLM Web Service Ready",
+          welcomeDesc: "Connected directly to your local llama-server (/v1/chat/completions). Pick a starter prompt or type below:",
+          roleUser: "You",
+          roleAssistant: "Assistant",
+          copy: "Copy",
+          copied: "Copied",
+          copyCode: "Copy Code",
+          regen: "Regenerate",
+          thinkHeader: "Reasoning",
+          thinkDone: "Thinking process",
+          thinkingNow: "Thinking…",
+          ready: "Online",
+          loadingModel: "Loading",
+          offline: "Offline",
+          noConvName: "New Chat",
+          deleteConfirm: "Delete this conversation?",
+          clearConfirm: "Clear all messages in this conversation?",
+          prompts: [
+            { t: "Code & Debug", d: "Write a clean Python helper with error handling.", p: "Write a clean Python function to verify SHA-256 checksums of large files in streaming chunks." },
+            { t: "Polish Notes", d: "Rewrite rough draft notes into structured documentation.", p: "Please rewrite rough technical notes into a concise structured summary:" },
+            { t: "Architecture Tradeoffs", d: "Compare CPU, CUDA offload, and MoE hybrid inference.", p: "Compare latency, VRAM footprint, and throughput tradeoffs between full GPU offload and MoE CPU/GPU hybrid inference." },
+            { t: "Quick Sanity Check", d: "Verify response quality and speed of the loaded model.", p: "Hello! Briefly introduce what tasks you handle best." }
+          ]
+        }
+      };
+      const PRESETS = {
+        general: "你是一个严谨、诚实、乐于助人的中文 AI 助手。请用准确、清晰的中文回答问题；不确定时请明确说明。",
+        coder: "你是一位资深软件工程师。给出可直接运行的代码、精准的排错思路和边界条件说明。",
+        concise: "请用条理清晰、精炼准确的结构化要点回答问题，避免冗长铺垫。"
+      };
+      const DEFAULT_SETTINGS = {
+        lang: "zh",
+        systemPrompt: PRESETS.general,
+        temperature: 0.7,
+        topP: 0.9,
+        maxTokens: -1,
+        stream: true,
+        thinkingMode: "auto",
+        apiKey: ""
+      };
+
+      let settings = loadSettings();
+      let convs = loadConvs();
+      let activeId = convs.length ? convs[0].id : createConversation(false).id;
+      let abortCtrl = null;
+      let isGenerating = false;
+      let activeModelId = "local-model";
+
+      const el = (id) => document.getElementById(id);
+
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(STORAGE_SETTINGS);
+          if (!raw) return Object.assign({}, DEFAULT_SETTINGS);
+          return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(raw));
+        } catch (e) { return Object.assign({}, DEFAULT_SETTINGS); }
+      }
+      function saveSettings() {
+        try { localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings)); } catch (e) {}
+      }
+      function loadConvs() {
+        try {
+          const raw = localStorage.getItem(STORAGE_CONVS);
+          const list = raw ? JSON.parse(raw) : [];
+          return Array.isArray(list) ? list : [];
+        } catch (e) { return []; }
+      }
+      function saveConvs() {
+        try { localStorage.setItem(STORAGE_CONVS, JSON.stringify(convs)); } catch (e) {}
+      }
+      function createConversation(selectNow) {
+        const conv = {
+          id: "c-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+          title: (I18N[settings.lang] || I18N.zh).noConvName,
+          messages: [],
+          updatedAt: Date.now()
+        };
+        convs.unshift(conv);
+        if (selectNow !== false) activeId = conv.id;
+        saveConvs();
+        return conv;
+      }
+      function getActiveConv() {
+        let c = convs.find((x) => x.id === activeId);
+        if (!c) { c = convs[0] || createConversation(true); activeId = c.id; }
+        return c;
+      }
+      function t(key) {
+        return (I18N[settings.lang] || I18N.zh)[key] || key;
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function splitThinking(rawText, reasoningText) {
+        const text = String(rawText || "");
+        let think = String(reasoningText || "");
+        let answer = text;
+        const openTag = "<think>";
+        const closeTag = "</think>";
+        const startIdx = text.indexOf(openTag);
+        if (startIdx >= 0) {
+          const afterStart = startIdx + openTag.length;
+          const endIdx = text.indexOf(closeTag, afterStart);
+          if (endIdx >= 0) {
+            const inner = text.slice(afterStart, endIdx).trim();
+            think = think ? (think + "\n" + inner) : inner;
+            answer = (text.slice(0, startIdx) + text.slice(endIdx + closeTag.length)).trimStart();
+          } else {
+            const inner = text.slice(afterStart).trim();
+            think = think ? (think + "\n" + inner) : inner;
+            answer = text.slice(0, startIdx);
+          }
+        }
+        return { think, answer };
+      }
+
+      function formatInlineMarkdown(escaped) {
+        return escaped
+          .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+          .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+      }
+
+      function renderMarkdown(raw) {
+        const text = String(raw || "");
+        if (!text) return "";
+        const blocks = [];
+        const fenceRegex = /```([a-zA-Z0-9_+-]*)\r?\n([\s\S]*?)```/g;
+        let lastIndex = 0;
+        let match;
+        while ((match = fenceRegex.exec(text)) !== null) {
+          if (match.index > lastIndex) blocks.push({ type: "text", val: text.slice(lastIndex, match.index) });
+          blocks.push({ type: "code", lang: match[1] || "text", val: match[2] });
+          lastIndex = fenceRegex.lastIndex;
+        }
+        if (lastIndex < text.length) blocks.push({ type: "text", val: text.slice(lastIndex) });
+
+        return blocks.map((b) => {
+          if (b.type === "code") {
+            const codeEsc = escapeHtml(b.val.replace(/\n$/, ""));
+            return '<div class="code-wrap"><div class="code-head"><span>' + escapeHtml(b.lang) +
+              '</span><button class="code-copy" type="button">' + escapeHtml(t("copyCode")) +
+              '</button></div><pre><code>' + codeEsc + '</code></pre></div>';
+          }
+          const lines = escapeHtml(b.val).split(/\r?\n/);
+          let html = "";
+          let inUl = false;
+          let inOl = false;
+          const closeLists = () => {
+            if (inUl) { html += "</ul>"; inUl = false; }
+            if (inOl) { html += "</ol>"; inOl = false; }
+          };
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (/^\s*$/.test(line)) { closeLists(); continue; }
+            const hMatch = /^(#{1,3})\s+(.*)$/.exec(line);
+            if (hMatch) {
+              closeLists();
+              const lvl = hMatch[1].length;
+              html += "<h" + lvl + ">" + formatInlineMarkdown(hMatch[2]) + "</h" + lvl + ">";
+              continue;
+            }
+            const ulMatch = /^\s*[-*]\s+(.*)$/.exec(line);
+            if (ulMatch) {
+              if (inOl) { html += "</ol>"; inOl = false; }
+              if (!inUl) { html += "<ul>"; inUl = true; }
+              html += "<li>" + formatInlineMarkdown(ulMatch[1]) + "</li>";
+              continue;
+            }
+            const olMatch = /^\s*\d+\.\s+(.*)$/.exec(line);
+            if (olMatch) {
+              if (inUl) { html += "</ul>"; inUl = false; }
+              if (!inOl) { html += "<ol>"; inOl = true; }
+              html += "<li>" + formatInlineMarkdown(olMatch[1]) + "</li>";
+              continue;
+            }
+            const bqMatch = /^&gt;\s?(.*)$/.exec(line);
+            if (bqMatch) {
+              closeLists();
+              html += "<blockquote>" + formatInlineMarkdown(bqMatch[1]) + "</blockquote>";
+              continue;
+            }
+            closeLists();
+            html += "<p>" + formatInlineMarkdown(line) + "</p>";
+          }
+          closeLists();
+          return html;
+        }).join("");
+      }
+
+      function applyI18n() {
+        document.documentElement.lang = settings.lang === "zh" ? "zh-CN" : "en";
+        document.title = t("pageTitle");
+        document.querySelectorAll("[data-i18n]").forEach((node) => {
+          const k = node.getAttribute("data-i18n");
+          if (k) node.textContent = t(k);
+        });
+        el("promptInput").placeholder = t("inputPlaceholder");
+        el("langSwitchBtn").textContent = settings.lang === "zh" ? "切换 English" : "切换 中文";
+        renderConvs();
+        renderMessages();
+      }
+
+      function renderConvs() {
+        const list = el("convList");
+        list.innerHTML = "";
+        convs.forEach((c) => {
+          const item = document.createElement("div");
+          item.className = "conv-item" + (c.id === activeId ? " active" : "");
+          const title = document.createElement("span");
+          title.className = "conv-title";
+          title.textContent = c.title || t("noConvName");
+          const del = document.createElement("button");
+          del.className = "conv-del";
+          del.type = "button";
+          del.textContent = "×";
+          del.onclick = (ev) => {
+            ev.stopPropagation();
+            if (isGenerating && c.id === activeId) return;
+            convs = convs.filter((x) => x.id !== c.id);
+            if (!convs.length) createConversation(true);
+            else if (activeId === c.id) activeId = convs[0].id;
+            saveConvs();
+            renderConvs();
+            renderMessages();
+          };
+          item.onclick = () => {
+            if (isGenerating) return;
+            activeId = c.id;
+            renderConvs();
+            renderMessages();
+          };
+          item.appendChild(title);
+          item.appendChild(del);
+          list.appendChild(item);
+        });
+      }
+
+      function renderMessages() {
+        const container = el("chatInner");
+        const conv = getActiveConv();
+        container.innerHTML = "";
+        if (!conv.messages.length) {
+          const w = document.createElement("div");
+          w.className = "welcome";
+          const prompts = t("prompts");
+          w.innerHTML =
+            "<h2>" + escapeHtml(t("welcomeTitle")) + "</h2>" +
+            "<p>" + escapeHtml(t("welcomeDesc")) + "</p>" +
+            '<div class="prompt-grid">' +
+            prompts.map((p, idx) =>
+              '<button type="button" class="prompt-card" data-idx="' + idx + '">' +
+              '<div class="prompt-card-t">' + escapeHtml(p.t) + '</div>' +
+              '<div class="prompt-card-d">' + escapeHtml(p.d) + '</div></button>'
+            ).join("") +
+            "</div>";
+          w.querySelectorAll(".prompt-card").forEach((btn) => {
+            btn.onclick = () => {
+              const idx = Number(btn.getAttribute("data-idx"));
+              const item = prompts[idx];
+              if (item) {
+                el("promptInput").value = item.p;
+                el("promptInput").focus();
+                autoResizeInput();
+              }
+            };
+          });
+          container.appendChild(w);
+          return;
+        }
+
+        conv.messages.forEach((m, index) => {
+          const row = document.createElement("div");
+          row.className = "msg-row " + (m.role === "user" ? "user" : "assistant");
+          const roleLabel = document.createElement("div");
+          roleLabel.className = "msg-role";
+          roleLabel.textContent = m.role === "user" ? t("roleUser") : t("roleAssistant");
+          row.appendChild(roleLabel);
+
+          const bubble = document.createElement("div");
+          bubble.className = "bubble";
+          if (m.role === "user") {
+            bubble.textContent = m.content;
+          } else {
+            const parsed = splitThinking(m.content, m.reasoning);
+            if (parsed.think) {
+              const det = document.createElement("details");
+              det.className = "think-box";
+              if (!parsed.answer && isGenerating && index === conv.messages.length - 1) det.open = true;
+              const sum = document.createElement("summary");
+              sum.className = "think-summary";
+              sum.textContent = t("thinkHeader") + " · " + (!parsed.answer && isGenerating && index === conv.messages.length - 1 ? t("thinkingNow") : t("thinkDone"));
+              const tb = document.createElement("div");
+              tb.className = "think-body";
+              tb.textContent = parsed.think;
+              det.appendChild(sum);
+              det.appendChild(tb);
+              bubble.appendChild(det);
+            }
+            const md = document.createElement("div");
+            md.className = "md-body";
+            md.innerHTML = renderMarkdown(parsed.answer || (m.error ? ("⚠ " + m.error) : ""));
+            md.querySelectorAll(".code-copy").forEach((btn) => {
+              btn.onclick = () => {
+                const codeNode = btn.closest(".code-wrap").querySelector("code");
+                copyText(codeNode ? codeNode.textContent : "", btn, t("copyCode"));
+              };
+            });
+            bubble.appendChild(md);
+          }
+          row.appendChild(bubble);
+
+          if (m.role === "assistant") {
+            const acts = document.createElement("div");
+            acts.className = "msg-actions";
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "btn btn-sm";
+            copyBtn.textContent = t("copy");
+            copyBtn.onclick = () => copyText(m.content || "", copyBtn, t("copy"));
+            acts.appendChild(copyBtn);
+            if (index === conv.messages.length - 1 && !isGenerating) {
+              const regenBtn = document.createElement("button");
+              regenBtn.type = "button";
+              regenBtn.className = "btn btn-sm";
+              regenBtn.textContent = t("regen");
+              regenBtn.onclick = () => regenerateLast();
+              acts.appendChild(regenBtn);
+            }
+            if (m.stat) {
+              const st = document.createElement("span");
+              st.className = "msg-stat";
+              st.textContent = m.stat;
+              acts.appendChild(st);
+            }
+            row.appendChild(acts);
+          }
+          container.appendChild(row);
+        });
+        el("chatWrap").scrollTop = el("chatWrap").scrollHeight;
+      }
+
+      function copyText(text, btn, restoreLabel) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => {
+            btn.textContent = t("copied");
+            setTimeout(() => { btn.textContent = restoreLabel; }, 1200);
+          }).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+          btn.textContent = t("copied");
+          setTimeout(() => { btn.textContent = restoreLabel; }, 1200);
+        }
+      }
+      function fallbackCopy(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+
+      function setGenerating(active) {
+        isGenerating = active;
+        el("sendBtn").style.display = active ? "none" : "inline-flex";
+        el("stopBtn").style.display = active ? "inline-flex" : "none";
+        el("clearChatBtn").disabled = active;
+        el("newChatBtn").disabled = active;
+      }
+
+      async function sendMessage(overridePrompt) {
+        if (isGenerating) return;
+        const conv = getActiveConv();
+        const prompt = overridePrompt !== undefined ? overridePrompt : el("promptInput").value.trim();
+        if (!prompt && overridePrompt === undefined) return;
+        if (overridePrompt === undefined) {
+          el("promptInput").value = "";
+          autoResizeInput();
+          conv.messages.push({ role: "user", content: prompt });
+          if (conv.messages.length === 1) conv.title = prompt.slice(0, 26);
+        }
+        const assistantMsg = { role: "assistant", content: "", reasoning: "", stat: "" };
+        conv.messages.push(assistantMsg);
+        conv.updatedAt = Date.now();
+        saveConvs();
+        renderConvs();
+        renderMessages();
+
+        const apiMessages = [];
+        if (settings.systemPrompt && settings.systemPrompt.trim()) {
+          apiMessages.push({ role: "system", content: settings.systemPrompt.trim() });
+        }
+        for (let i = 0; i < conv.messages.length - 1; i++) {
+          const item = conv.messages[i];
+          const cleaned = item.role === "assistant" ? splitThinking(item.content, "").answer : item.content;
+          if (cleaned) apiMessages.push({ role: item.role, content: cleaned });
+        }
+
+        const payload = {
+          model: activeModelId || "local-model",
+          messages: apiMessages,
+          temperature: Number(settings.temperature),
+          top_p: Number(settings.topP),
+          stream: Boolean(settings.stream)
+        };
+        if (Number(settings.maxTokens) > 0) payload.max_tokens = Number(settings.maxTokens);
+        if (settings.thinkingMode === "on") payload.chat_template_kwargs = { enable_thinking: true };
+        else if (settings.thinkingMode === "off") payload.chat_template_kwargs = { enable_thinking: false };
+
+        const headers = { "Content-Type": "application/json" };
+        if (settings.apiKey && settings.apiKey.trim()) headers["Authorization"] = "Bearer " + settings.apiKey.trim();
+
+        abortCtrl = new AbortController();
+        setGenerating(true);
+        const t0 = performance.now();
+
+        try {
+          const res = await fetch("/v1/chat/completions", {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify(payload),
+            signal: abortCtrl.signal
+          });
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => "");
+            throw new Error("HTTP " + res.status + (errTxt ? ": " + errTxt.slice(0, 240) : ""));
+          }
+          if (!payload.stream) {
+            const json = await res.json();
+            const choice = json.choices && json.choices[0] && json.choices[0].message ? json.choices[0].message : {};
+            assistantMsg.content = choice.content || "";
+            assistantMsg.reasoning = choice.reasoning_content || "";
+            assistantMsg.stat = formatStat(json, t0);
+          } else {
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder("utf-8");
+            let buf = "";
+            let lastJson = null;
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += decoder.decode(value, { stream: true });
+              const lines = buf.split(/\r?\n/);
+              buf = lines.pop() || "";
+              for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (!line || line.startsWith(":")) continue;
+                if (!line.startsWith("data:")) continue;
+                const data = line.slice(5).trim();
+                if (data === "[DONE]") continue;
+                try {
+                  const obj = JSON.parse(data);
+                  lastJson = obj;
+                  const delta = obj.choices && obj.choices[0] ? (obj.choices[0].delta || {}) : {};
+                  if (delta.reasoning_content) assistantMsg.reasoning += delta.reasoning_content;
+                  if (delta.content) assistantMsg.content += delta.content;
+                  if (obj.timings || obj.usage) assistantMsg.stat = formatStat(obj, t0);
+                } catch (e) {}
+              }
+              renderMessages();
+            }
+            if (!assistantMsg.stat && lastJson) assistantMsg.stat = formatStat(lastJson, t0);
+          }
+          if (!assistantMsg.stat) assistantMsg.stat = ((performance.now() - t0) / 1000).toFixed(2) + " s";
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            assistantMsg.stat = (settings.lang === "zh" ? "已手动停止" : "Stopped");
+          } else {
+            assistantMsg.error = err ? err.message : String(err);
+          }
+        } finally {
+          abortCtrl = null;
+          setGenerating(false);
+          saveConvs();
+          renderMessages();
+        }
+      }
+
+      function formatStat(obj, t0) {
+        const parts = [];
+        if (obj && obj.timings && obj.timings.predicted_per_second) {
+          parts.push(obj.timings.predicted_per_second.toFixed(1) + " tok/s");
+        }
+        if (obj && obj.usage && obj.usage.completion_tokens) {
+          parts.push(obj.usage.completion_tokens + " tokens");
+        }
+        parts.push(((performance.now() - t0) / 1000).toFixed(1) + " s");
+        return parts.join(" · ");
+      }
+
+      function regenerateLast() {
+        if (isGenerating) return;
+        const conv = getActiveConv();
+        if (!conv.messages.length) return;
+        if (conv.messages[conv.messages.length - 1].role === "assistant") conv.messages.pop();
+        if (!conv.messages.length) { saveConvs(); renderMessages(); return; }
+        sendMessage("");
+      }
+
+      async function checkHealthAndModel() {
+        const pill = el("healthPill");
+        const txt = el("healthText");
+        const badge = el("topModelBadge");
+        const info = el("sidebarModelInfo");
+        try {
+          const h = await fetch("/health", { cache: "no-store" });
+          if (h.status === 200) {
+            pill.className = "pill pill-ok";
+            txt.textContent = t("ready");
+          } else if (h.status === 503) {
+            pill.className = "pill pill-warn";
+            txt.textContent = t("loadingModel");
+          } else {
+            pill.className = "pill pill-err";
+            txt.textContent = t("offline");
+          }
+        } catch (e) {
+          pill.className = "pill pill-err";
+          txt.textContent = t("offline");
+        }
+
+        let modelName = "";
+        let ctx = "";
+        try {
+          const m = await fetch("/v1/models", { cache: "no-store" });
+          if (m.ok) {
+            const mj = await m.json();
+            if (mj && mj.data && mj.data[0] && mj.data[0].id) {
+              activeModelId = mj.data[0].id;
+              modelName = mj.data[0].id;
+            }
+          }
+        } catch (e) {}
+        try {
+          const p = await fetch("/props", { cache: "no-store" });
+          if (p.ok) {
+            const pj = await p.json();
+            if (!modelName && pj.model_path) modelName = pj.model_path.split(/[\\/]/).pop();
+            if (pj.default_generation_settings && pj.default_generation_settings.n_ctx) {
+              ctx = String(pj.default_generation_settings.n_ctx);
+            }
+          }
+        } catch (e) {}
+        const label = modelName || activeModelId;
+        badge.textContent = (settings.lang === "zh" ? "模型：" : "Model: ") + label + (ctx ? " · Context " + ctx : "");
+        info.textContent = (settings.lang === "zh" ? "当前模型：" : "Model: ") + label + (ctx ? ("\nContext: " + ctx) : "");
+      }
+
+      function autoResizeInput() {
+        const input = el("promptInput");
+        input.style.height = "auto";
+        input.style.height = Math.min(190, Math.max(48, input.scrollHeight)) + "px";
+      }
+
+      function syncSettingsUi() {
+        el("systemPromptInput").value = settings.systemPrompt;
+        el("tempInput").value = settings.temperature;
+        el("tempVal").textContent = String(settings.temperature);
+        el("topPInput").value = settings.topP;
+        el("topPVal").textContent = String(settings.topP);
+        el("maxTokensInput").value = settings.maxTokens;
+        el("streamInput").checked = settings.stream;
+        el("thinkingMode").value = settings.thinkingMode || "auto";
+        el("apiKeyInput").value = settings.apiKey || "";
+      }
+
+      el("newChatBtn").onclick = () => {
+        if (isGenerating) return;
+        createConversation(true);
+        renderConvs();
+        renderMessages();
+        el("promptInput").focus();
+      };
+      el("clearChatBtn").onclick = () => {
+        if (isGenerating) return;
+        const conv = getActiveConv();
+        if (!conv.messages.length) return;
+        if (!confirm(t("clearConfirm"))) return;
+        conv.messages = [];
+        conv.title = t("noConvName");
+        saveConvs();
+        renderConvs();
+        renderMessages();
+      };
+      el("sendBtn").onclick = () => sendMessage();
+      el("stopBtn").onclick = () => { if (abortCtrl) abortCtrl.abort(); };
+      el("promptInput").addEventListener("input", autoResizeInput);
+      el("promptInput").addEventListener("keydown", (ev) => {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        if (ev.key === "Enter" && !ev.shiftKey) {
+          ev.preventDefault();
+          sendMessage();
+        }
+      });
+      el("toggleSidebarBtn").onclick = () => el("sidebar").classList.toggle("collapsed");
+      el("toggleSettingsBtn").onclick = () => el("settingsDrawer").classList.toggle("hidden");
+      el("closeSettingsBtn").onclick = () => el("settingsDrawer").classList.add("hidden");
+      el("refreshHealthBtn").onclick = () => checkHealthAndModel();
+      el("langSwitchBtn").onclick = () => {
+        settings.lang = settings.lang === "zh" ? "en" : "zh";
+        saveSettings();
+        applyI18n();
+        checkHealthAndModel();
+      };
+      el("exportChatBtn").onclick = () => {
+        const conv = getActiveConv();
+        const lines = ["# " + (conv.title || t("noConvName")), ""];
+        conv.messages.forEach((m) => {
+          lines.push("### " + (m.role === "user" ? t("roleUser") : t("roleAssistant")));
+          lines.push("");
+          lines.push(m.content || "");
+          lines.push("");
+        });
+        const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = (conv.title || "chat").replace(/[\\/:*?"<>|]/g, "_") + ".md";
+        a.click();
+        URL.revokeObjectURL(a.href);
+      };
+      el("systemPromptInput").onchange = () => { settings.systemPrompt = el("systemPromptInput").value; saveSettings(); };
+      el("tempInput").oninput = () => { settings.temperature = Number(el("tempInput").value); el("tempVal").textContent = String(settings.temperature); saveSettings(); };
+      el("topPInput").oninput = () => { settings.topP = Number(el("topPInput").value); el("topPVal").textContent = String(settings.topP); saveSettings(); };
+      el("maxTokensInput").onchange = () => { settings.maxTokens = Number(el("maxTokensInput").value) || -1; saveSettings(); };
+      el("streamInput").onchange = () => { settings.stream = el("streamInput").checked; saveSettings(); };
+      el("thinkingMode").onchange = () => { settings.thinkingMode = el("thinkingMode").value; saveSettings(); };
+      el("apiKeyInput").onchange = () => { settings.apiKey = el("apiKeyInput").value; saveSettings(); };
+      el("resetSettingsBtn").onclick = () => {
+        const lang = settings.lang;
+        settings = Object.assign({}, DEFAULT_SETTINGS, { lang: lang });
+        saveSettings();
+        syncSettingsUi();
+      };
+      document.querySelectorAll(".preset-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const p = PRESETS[btn.getAttribute("data-preset")];
+          if (p) { settings.systemPrompt = p; el("systemPromptInput").value = p; saveSettings(); }
+        };
+      });
+
+      syncSettingsUi();
+      applyI18n();
+      checkHealthAndModel();
+      setInterval(checkHealthAndModel, 10000);
+    })();
+  </script>
+</body>
+</html>

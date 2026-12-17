@@ -59,7 +59,8 @@ namespace LocalModelStudio.Deployment
                 ModelSha256 = request.ModelSha256, TemplatePath = template, Port = request.Port, ContextSize = request.ContextSize,
                 Threads = Math.Min(8, logical), BatchThreads = Math.Min(16, logical), CpuMoeLayers = request.IsMoe ? (isTestedQwen35B ? 34 : 38) : 0,
                 PromptCacheMiB = 1024, FlashAttention = cudaRuntime, AllowLan = request.AllowLan,
-                IsMoe = request.IsMoe, Backend = cudaRuntime ? "cuda" : vulkanRuntime ? "vulkan" : "cpu", GpuLayers = accelerated ? -1 : 0, CacheTypeK = plan.CacheTypeK, CacheTypeV = cudaRuntime ? plan.CacheTypeV : "f16", CreatedAt = DateTime.Now
+                IsMoe = request.IsMoe, Backend = cudaRuntime ? "cuda" : vulkanRuntime ? "vulkan" : "cpu", GpuLayers = accelerated ? -1 : 0, CacheTypeK = plan.CacheTypeK, CacheTypeV = cudaRuntime ? plan.CacheTypeV : "f16",
+                WebUiLanguage = string.IsNullOrWhiteSpace(request.WebUiLanguage) ? "zh-CN" : request.WebUiLanguage.Trim(), CreatedAt = DateTime.Now
             };
         }
 

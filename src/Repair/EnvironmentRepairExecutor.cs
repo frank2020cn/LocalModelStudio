@@ -36,7 +36,13 @@ namespace LocalModelStudio.Repair
             if (action.Id == "powershell") { var ok = ToolFound(environment, "powershell.exe"); return State(ok ? "正常" : "需人工", ok, false, ok ? environment.Tools["powershell.exe"] : "请从微软官方来源安装 PowerShell。"); }
             if (action.Id == "git") { var ok = ToolFound(environment, "git.exe"); return State(ok ? "正常" : "缺失（可自动安装）", ok, false, ok ? environment.Tools["git.exe"] : "未找到 Git；点击“修复”可自动从官方 GitHub 下载并解压便携版 MinGit 到独立 tools 目录。"); }
             if (action.Id == "python") { var ok = ToolFound(environment, "python.exe") || ToolFound(environment, "py.exe"); return State(ok ? "正常" : "缺失（可自动安装）", ok, false, ok ? "已检测到 Python 解释器或启动器。" : "未找到 Python；点击“修复”可自动从 Python 官方下载并解压便携版到独立 tools 目录。"); }
-            if (action.Id == "nvidia-driver") { var ok = ToolFound(environment, "nvidia-smi.exe"); return State(ok ? "正常" : "需人工", ok, false, ok ? environment.Tools["nvidia-smi.exe"] : "请从 NVIDIA 官方来源修复驱动。"); }
+            if (action.Id == "nvidia-driver")
+            {
+                var ok = ToolFound(environment, "nvidia-smi.exe");
+                if (!ok && !environment.HasNvidiaGpu)
+                    return State("不适用", true, false, "非 NVIDIA 平台，无需 nvidia-smi.exe。");
+                return State(ok ? "正常" : "需人工", ok, false, ok ? environment.Tools["nvidia-smi.exe"] : "检测到 NVIDIA GPU 但未找到 nvidia-smi.exe，请安装或修复 NVIDIA 官方驱动。");
+            }
             if (action.Id == "disk-space") { var ok = environment.FreeDiskGiB >= 40; return State(ok ? "正常" : "需人工", ok, false, "当前可用 " + environment.FreeDiskGiB.ToString("0.0") + " GiB；不会自动删除用户文件。"); }
             if (action.Id == "driver") return State("按需", true, false, "当前 CUDA 运行正常时不升级驱动。");
             return State("未知", false, false, action.Description);

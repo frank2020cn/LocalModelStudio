@@ -236,7 +236,7 @@ namespace LocalModelStudio.Runtime
             return result;
         }
 
-        private static string BuildArguments(DeploymentProfile p, string log)
+        internal static string BuildArguments(DeploymentProfile p, string log)
         {
             var b = new StringBuilder(); Add(b, "-m", p.ModelPath); Add(b, "-c", p.ContextSize.ToString()); Add(b, "-np", "1");
             Add(b, "-t", p.Threads.ToString()); Add(b, "-tb", p.BatchThreads.ToString()); Add(b, "-fa", p.FlashAttention ? "on" : "off");
@@ -244,6 +244,11 @@ namespace LocalModelStudio.Runtime
             var gpuLayers = p.GpuLayers.HasValue ? (p.GpuLayers.Value < 0 ? "all" : p.GpuLayers.Value.ToString()) : (File.Exists(Path.Combine(p.RuntimeDirectory, "ggml-cuda.dll")) || File.Exists(Path.Combine(p.RuntimeDirectory, "ggml-vulkan.dll")) ? "all" : "0");
             Add(b, "-ngl", gpuLayers); Add(b, "--cache-ram", p.PromptCacheMiB.ToString());
             if (!string.IsNullOrWhiteSpace(p.TemplatePath)) Add(b, "--chat-template-file", p.TemplatePath);
+            if (string.Equals(p.WebUiLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase))
+            {
+                var webUiZh = DeploymentPaths.WebUiZh;
+                if (Directory.Exists(webUiZh) && File.Exists(Path.Combine(webUiZh, "index.html"))) Add(b, "--path", webUiZh);
+            }
             Add(b, "--host", p.AllowLan ? "0.0.0.0" : "127.0.0.1"); Add(b, "--port", p.Port.ToString());
             Add(b, "--log-file", log); Add(b, "--log-colors", "off"); b.Append(" --metrics"); return b.ToString();
         }

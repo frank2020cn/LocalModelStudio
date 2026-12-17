@@ -20,6 +20,7 @@ namespace LocalModelStudio.Hardware
             ReadWmi(result);
             ReadDisplayAdapter(result);
             ReadNvidia(result);
+            ReadComputeEcosystems(result);
             ReadDisk(result);
             ReadTools(result);
             return result;
@@ -29,10 +30,20 @@ namespace LocalModelStudio.Hardware
         {
             try
             {
-                using (var search = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController"))
+                using (var search = new ManagementObjectSearcher("SELECT Name, DriverVersion FROM Win32_VideoController"))
                 foreach (ManagementObject item in search.Get())
                 {
-                    var name = Convert.ToString(item["Name"]).Trim(); if (string.IsNullOrWhiteSpace(name)) continue;
+                    var name = Convert.ToString(item["Name"]).Trim();
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var drv = Convert.ToString(item["DriverVersion"]).Trim();
+                    var label = string.IsNullOrWhiteSpace(drv) ? name : (name + " (驱动 " + drv + ")");
+                    if (name.IndexOf("Microsoft Basic", StringComparison.OrdinalIgnoreCase) < 0)
+                        result.DisplayAdapters.Add(label);
+
+                    if (name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0) result.HasNvidiaGpu = true;
+                    if (name.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("ATI ", StringComparison.OrdinalIgnoreCase) >= 0) result.HasAmdGpu = true;
+                    if (name.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0) result.HasIntelGpu = true;
+
                     if (string.IsNullOrWhiteSpace(result.DisplayAdapterName) || name.IndexOf("Microsoft Basic", StringComparison.OrdinalIgnoreCase) < 0) result.DisplayAdapterName = name;
                 }
             }
@@ -112,13 +123,18 @@ namespace LocalModelStudio.Hardware
         private static void ReadNvidia(EnvironmentSnapshot result)
         {
             var smi = FindExecutable("nvidia-smi.exe");
-            if (smi == null) { result.Warnings.Add("未找到 nvidia-smi，将按 CPU 推理评估。"); return; }
+            if (smi == null)
+            {
+                if (result.HasNvidiaGpu) result.Warnings.Add("检测到 NVIDIA GPU 但未找到 nvidia-smi，请安装或修复 NVIDIA 驱动。");
+                return;
+            }
             try
             {
                 var output = Run(smi, "--query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits", 5000);
                 var values = output.Trim().Split(',');
                 if (values.Length >= 3)
                 {
+                    result.HasNvidiaGpu = true;
                     result.GpuName = values[0].Trim();
                     result.DisplayAdapterName = result.GpuName;
                     int vram; int.TryParse(values[1].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out vram); result.VramMiB = vram;
@@ -129,6 +145,56 @@ namespace LocalModelStudio.Hardware
                 }
             }
             catch (Exception ex) { result.Warnings.Add("NVIDIA 检测失败: " + ex.Message); }
+        }
+
+        private static void ReadComputeEcosystems(EnvironmentSnapshot result)
+        {
+            var hasVulkan = File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll"));
+
+            // AMD 计算生态检测（WDDM 驱动 / Vulkan / ROCm HIP）
+            if (!result.HasAmdGpu)
+            {
+                result.AmdComputeStatus = "不适用";
+                result.AmdComputeDetail = "未检测到 AMD GPU（不适用）";
+            }
+            else
+            {
+                var amdAdapter = FindAdapterText(result, "AMD", "Radeon", "ATI ") ?? result.DisplayAdapterName;
+                var hasHip = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HIP_PATH"))
+                    || File.Exists(Path.Combine(Environment.SystemDirectory, "amdhip64_6.dll"))
+                    || File.Exists(Path.Combine(Environment.SystemDirectory, "amdhip64.dll"))
+                    || FindExecutable("amdhip64.dll") != null;
+                result.AmdComputeStatus = (hasVulkan || hasHip) ? "正常" : "按需";
+                result.AmdComputeDetail = amdAdapter + "；" + (hasHip ? "已检测到 HIP/ROCm" : "未安装 HIP/ROCm（可选）") + "；" + (hasVulkan ? "已检测到 vulkan-1.dll（支持 Vulkan 后端）" : "未检测到 vulkan-1.dll");
+            }
+
+            // Intel 计算生态检测（WDDM 驱动 / oneAPI Level Zero / OpenCL / Vulkan）
+            if (!result.HasIntelGpu)
+            {
+                result.IntelComputeStatus = "不适用";
+                result.IntelComputeDetail = "未检测到 Intel GPU（不适用）";
+            }
+            else
+            {
+                var intelAdapter = FindAdapterText(result, "Intel") ?? result.DisplayAdapterName;
+                var isArc = intelAdapter.IndexOf("Arc", StringComparison.OrdinalIgnoreCase) >= 0;
+                var hasZe = File.Exists(Path.Combine(Environment.SystemDirectory, "ze_loader.dll")) || FindExecutable("ze_loader.dll") != null;
+                var hasOpenCl = File.Exists(Path.Combine(Environment.SystemDirectory, "OpenCL.dll"));
+                result.IntelComputeStatus = (hasVulkan || hasZe || hasOpenCl) ? "正常" : (isArc ? "缺失" : "按需");
+                result.IntelComputeDetail = intelAdapter + "；" + (hasZe ? "已检测到 oneAPI Level Zero" : "未安装 Level Zero") + "；" + (hasVulkan ? "已检测到 vulkan-1.dll" : "未检测到 Vulkan") + (hasOpenCl ? "；已检测到 OpenCL" : "");
+            }
+        }
+
+        private static string FindAdapterText(EnvironmentSnapshot result, params string[] keywords)
+        {
+            foreach (var adapter in result.DisplayAdapters)
+            {
+                foreach (var kw in keywords)
+                {
+                    if (adapter.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0) return adapter;
+                }
+            }
+            return null;
         }
 
         private static void ReadDisk(EnvironmentSnapshot result)

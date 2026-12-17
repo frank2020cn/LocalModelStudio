@@ -30,7 +30,7 @@ namespace LocalModelStudio.App
 {
     internal sealed class MainForm : Form
     {
-        private const string AppVersion = "0.15.9";
+        private const string AppVersion = "0.16.2";
         private const string DefaultProjectGitHubUrl = "https://github.com/frank2020cn/LocalModelStudio";
         private const string OfficialEngineGitHubUrl = "https://github.com/ggml-org/llama.cpp";
         private const string HuggingFaceHomeUrl = "https://huggingface.co/";
@@ -126,6 +126,15 @@ namespace LocalModelStudio.App
         private bool _onlineDiscoveryStarted;
         private bool _discoverInFlight;
         private CancellationTokenSource _downloadCancellation;
+        private Button _downloadStartButton;
+        private Button _downloadPauseButton;
+        private Button _downloadCancelButton;
+        private bool _downloadRunning;
+        private bool _downloadPauseRequested;
+        private bool _downloadCancelRequested;
+        private List<ModelEntry> _downloadPausedModels;
+        private string _downloadPausedDir;
+        private readonly List<string> _downloadActiveTargets = new List<string>();
 
         private SplitContainer _deploySplit;
         private Panel _deployTopStack;
@@ -144,6 +153,7 @@ namespace LocalModelStudio.App
         private readonly System.Windows.Forms.Timer _serviceTimer = new System.Windows.Forms.Timer();
         private TextBox _runtimePath, _modelPath, _templatePath, _instanceId, _serviceLog;
         private ComboBox _deployModelChoice;
+        private ComboBox _deployWebUiLanguage;
         private NumericUpDown _deployPort, _deployContext;
         private CheckBox _deployMoe, _deployLan;
         private TextBox _serviceStatus, _deployEndpointBadge;
@@ -1160,6 +1170,9 @@ namespace LocalModelStudio.App
             _modelGrid.Columns.Add("Reason", "硬件适配与推荐理由");
             _modelGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
             for (var column = 1; column < _modelGrid.Columns.Count; column++) _modelGrid.Columns[column].ReadOnly = true;
+            ConfigureSelectAllHeader(_installedModelGrid);
+            ConfigureSelectAllHeader(_downloadedModelGrid);
+            ConfigureSelectAllHeader(_modelGrid);
 
             _modelCategoryTabs.Dock = DockStyle.Fill;
             _modelCategoryTabs.Font = new Font(Font.FontFamily, 9.25F, FontStyle.Bold);
@@ -1183,7 +1196,7 @@ namespace LocalModelStudio.App
 
             _installedModelsPage = ModelTab("已安装", "已创建部署实例的模型；可勾选批量卸载、点击右侧“卸载/删除”或双击行跳转部署。", _installedModelGrid, installedHeaderActions);
             _downloadedModelsPage = ModelTab("已下载未安装", "仅扫描当前模型库路径及其子目录；选中并点击右侧按钮即可去部署。", _downloadedModelGrid, ActionButton("一键去部署选中模型 →", Accent, new Action(() => UseSelectedLocalModelInDeploy(_downloadedModelGrid))));
-            _onlineModelsPage = ModelTab("在线获取", "根据首页硬件方案筛选排序；勾选后点击下方“下载已勾选模型”保存到当前模型库。", _modelGrid, null);
+            _onlineModelsPage = ModelTab("在线获取", "根据首页硬件方案筛选排序；勾选或点击“选择”列头全选后，点击下方“下载已勾选模型”保存到当前模型库。", _modelGrid, null);
             _modelCategoryTabs.TabPages.AddRange(new[] { _installedModelsPage, _downloadedModelsPage, _onlineModelsPage });
             _modelCategoryTabs.SelectedTab = _onlineModelsPage;
             _modelCategoryTabs.Resize += (s, e) => AdjustAllModelGridColumns();
@@ -1207,17 +1220,21 @@ namespace LocalModelStudio.App
                 BackColor = Surface,
                 Margin = new Padding(0)
             };
-            _modelsActionButtons.Controls.Add(ActionButton("联网刷新推荐", Color.FromArgb(2, 132, 199), new Func<Task>(() => DiscoverOnlineModelsAsync(false))));
-            _modelsActionButtons.Controls.Add(ActionButton("下载已勾选模型", Color.FromArgb(37, 99, 235), async () => await DownloadSelectedModelsAsync()));
-            _modelsActionButtons.Controls.Add(ActionButton("全选可下载", Color.FromArgb(79, 70, 229), new Action(SelectAllDownloadableModels)));
-            _modelsActionButtons.Controls.Add(ActionButton("清除选择", Color.FromArgb(75, 85, 99), new Action(ClearModelSelection)));
-            _modelsActionButtons.Controls.Add(ActionButton("暂停下载", Color.FromArgb(217, 119, 6), new Action(CancelDownload)));
-            _modelsActionButtons.Controls.Add(ActionButton("清理环境/模型", Color.FromArgb(75, 85, 99), new Func<Task>(OpenStandaloneCleanupAsync)));
+            _downloadStartButton = ActionButton("下载已勾选模型", Color.FromArgb(37, 99, 235), async () => await DownloadSelectedModelsAsync());
+            _downloadPauseButton = ActionButton("暂停下载", Color.FromArgb(217, 119, 6), new Func<Task>(TogglePauseResumeDownloadAsync));
+            _downloadCancelButton = ActionButton("取消下载", Color.FromArgb(220, 38, 38), new Func<Task>(CancelDownloadAsync));
 
             _downloadProgress.Width = S(168);
             _downloadProgress.Height = S(26);
-            _downloadProgress.Margin = SPad(4, 6, 8, 3);
+            _downloadProgress.Margin = SPad(4, 6, 10, 3);
+
+            _modelsActionButtons.Controls.Add(ActionButton("联网刷新推荐", Color.FromArgb(2, 132, 199), new Func<Task>(() => DiscoverOnlineModelsAsync(false))));
+            _modelsActionButtons.Controls.Add(_downloadStartButton);
+            _modelsActionButtons.Controls.Add(_downloadPauseButton);
+            _modelsActionButtons.Controls.Add(_downloadCancelButton);
             _modelsActionButtons.Controls.Add(_downloadProgress);
+            _modelsActionButtons.Controls.Add(ActionButton("清理环境/模型", Color.FromArgb(75, 85, 99), new Func<Task>(OpenStandaloneCleanupAsync)));
+            UpdateDownloadControlStates();
 
             _downloadStatus.Text = "尚未开始下载";
             _downloadStatus.BackColor = Surface;
@@ -1410,19 +1427,52 @@ namespace LocalModelStudio.App
             _deployParamFlow.Controls.Add(_deployContext);
             AddDeployRow(settings, 4, "实例与端口", _deployParamFlow, new Panel { Width = 1, Height = 1, BackColor = Surface });
 
-            // 运行模式行：MoE + LAN
-            _deployModePanel = new Panel
+            // 运行模式行：MoE + LAN + Web 界面语言
+            var modeFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = S(28),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
                 BackColor = Surface,
                 Margin = new Padding(0)
             };
-            _deployMoe = new CheckBox { Text = "MoE 混合推理", AutoSize = true, Location = new Point(0, S(3)) };
-            _deployLan = new CheckBox { Text = "允许局域网（默认仅 127.0.0.1）", AutoSize = true, Location = new Point(S(140), S(3)) };
-            _deployModePanel.Controls.Add(_deployMoe);
-            _deployModePanel.Controls.Add(_deployLan);
-            _deployModePanel.Layout += (s, e) => { _deployLan.Left = _deployMoe.Right + S(18); };
+            _deployModePanel = modeFlow;
+            _deployMoe = new CheckBox { Text = "MoE 混合推理", AutoSize = true, Margin = SPad(0, 4, 18, 2) };
+            _deployLan = new CheckBox { Text = "允许局域网（默认仅 127.0.0.1）", AutoSize = true, Margin = SPad(0, 4, 18, 2) };
+            var webUiGroup = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = Surface,
+                Margin = new Padding(0)
+            };
+            var webUiCaption = InlineCaption("Web 界面");
+            webUiCaption.Margin = SPad(0, 5, 8, 2);
+            _deployWebUiLanguage = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = S(178),
+                Margin = SPad(0, 1, 0, 2)
+            };
+            _deployWebUiLanguage.Items.Add("中文界面（内置）");
+            _deployWebUiLanguage.Items.Add("原版英文（llama.cpp）");
+            _deployWebUiLanguage.SelectedIndex = 0;
+            _deployWebUiLanguage.SelectedIndexChanged += (s, e) =>
+            {
+                if (!_suppressAutoConfigure && _activeProfile != null && _lastServiceRunning)
+                {
+                    UpdateServiceStatusText("Web 界面选项已切换为“" + (_deployWebUiLanguage.SelectedIndex == 1 ? "原版英文" : "中文界面") + "”，停止并重新启动服务后生效。", TextPrimary);
+                }
+            };
+            webUiGroup.Controls.Add(webUiCaption);
+            webUiGroup.Controls.Add(_deployWebUiLanguage);
+            modeFlow.Controls.Add(_deployMoe);
+            modeFlow.Controls.Add(_deployLan);
+            modeFlow.Controls.Add(webUiGroup);
             AddDeployRow(settings, 5, "推理与网络模式", _deployModePanel, new Panel { Width = 1, Height = 1, BackColor = Surface });
 
             _deployConfigCard = CreateFlatDeployCard(
@@ -2320,7 +2370,7 @@ namespace LocalModelStudio.App
             var hasCheck = grid.Columns.Contains("Selected");
             var hasAction = grid.Columns.Contains("UninstallAction");
             var widths = new List<int>();
-            if (hasCheck) widths.Add(S(52));
+            if (hasCheck) widths.Add(S(72));
             var modelIdx = widths.Count;
             widths.Add(S(190));
             widths.Add(S(78));
@@ -2345,7 +2395,7 @@ namespace LocalModelStudio.App
         private void AdjustOnlineModelGridColumns()
         {
             if (_modelGrid == null || _modelGrid.Columns.Count < 9 || _modelGrid.ClientSize.Width <= 0) return;
-            var baseWidths = new[] { S(52), S(68), S(215), S(116), S(118), S(86), S(84), S(112), S(420) };
+            var baseWidths = new[] { S(72), S(68), S(215), S(116), S(118), S(86), S(84), S(112), S(420) };
             var totalBase = 0;
             foreach (var w in baseWidths) totalBase += w;
             var viewport = _modelGrid.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4);
@@ -2509,9 +2559,12 @@ namespace LocalModelStudio.App
             AddEnvironmentRow("CUDA 计算设备", string.IsNullOrEmpty(s.GpuName) ? "未检测到 NVIDIA CUDA 设备，将使用非 CUDA 后端" : s.GpuName, string.IsNullOrEmpty(s.GpuName) ? "CPU 模式" : "正常", null);
             AddEnvironmentRow("独立显存 (VRAM)", s.VramMiB > 0 ? s.VramMiB + " MiB" : "集显共享内存不计入", s.VramMiB > 0 ? "正常" : "不适用", null);
             AddEnvironmentRow("NVIDIA 驱动 / CUDA", (s.NvidiaDriver ?? "-") + " / " + (s.CudaCompatibility ?? "-"), string.IsNullOrEmpty(s.GpuName) ? "不适用" : "正常", null);
+            AddEnvironmentRow("AMD 计算生态", s.AmdComputeDetail ?? "未检测到 AMD GPU（不适用）", string.IsNullOrEmpty(s.AmdComputeStatus) ? "不适用" : s.AmdComputeStatus, null);
+            AddEnvironmentRow("Intel 计算生态", s.IntelComputeDetail ?? "未检测到 Intel GPU（不适用）", string.IsNullOrEmpty(s.IntelComputeStatus) ? "不适用" : s.IntelComputeStatus, null);
             AddUnifiedPlanEnvironmentRow(s, r, inspected);
             AddEnvironmentRow("磁盘可用空间", s.ProjectDrive + "  " + s.FreeDiskGiB.ToString("0.0") + " GiB", s.FreeDiskGiB >= 40 ? "正常" : "不足", s.FreeDiskGiB >= 40 ? null : FindRepair("disk-space"));
 
+            var isNvidiaPlatform = s.HasNvidiaGpu || !string.IsNullOrEmpty(s.GpuName);
             foreach (var tool in s.Tools)
             {
                 var id = tool.Key.StartsWith("git", StringComparison.OrdinalIgnoreCase) ? "git"
@@ -2519,6 +2572,11 @@ namespace LocalModelStudio.App
                     : tool.Key.StartsWith("powershell", StringComparison.OrdinalIgnoreCase) ? "powershell"
                     : tool.Key.StartsWith("nvidia", StringComparison.OrdinalIgnoreCase) ? "nvidia-driver" : null;
                 var missing = tool.Value == "未找到";
+                if (string.Equals(tool.Key, "nvidia-smi.exe", StringComparison.OrdinalIgnoreCase) && missing && !isNvidiaPlatform)
+                {
+                    AddEnvironmentRow(tool.Key, "非 NVIDIA 平台（不适用）", "不适用", null);
+                    continue;
+                }
                 AddEnvironmentRow(tool.Key, tool.Value, missing ? "缺失" : "正常", missing && id != null ? FindRepair(id) : null);
             }
 
@@ -2660,7 +2718,7 @@ namespace LocalModelStudio.App
 
         private void AddNvidiaDriverEnvironmentRow(EnvironmentSnapshot s)
         {
-            var hasNvidia = !string.IsNullOrEmpty(s.GpuName) || (s.DisplayAdapterName ?? "").IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0;
+            var hasNvidia = s.HasNvidiaGpu || !string.IsNullOrEmpty(s.GpuName);
             if (!hasNvidia)
             {
                 AddEnvironmentRow("NVIDIA 驱动", "当前主机未检测到 NVIDIA 显卡", "不适用", null);
@@ -3474,9 +3532,156 @@ namespace LocalModelStudio.App
             }
         }
 
+        private void ConfigureSelectAllHeader(DataGridView grid)
+        {
+            if (grid == null || !grid.Columns.Contains("Selected")) return;
+            var col = grid.Columns["Selected"];
+            col.HeaderText = "选择";
+            col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
+            grid.CellPainting += (s, e) =>
+            {
+                if (e.RowIndex != -1 || e.ColumnIndex != col.Index) return;
+                e.PaintBackground(e.CellBounds, false);
+                var anyCheckable = false;
+                var allChecked = true;
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    if (row.Cells[col.Index].ReadOnly) continue;
+                    anyCheckable = true;
+                    if (!Convert.ToBoolean(row.Cells[col.Index].Value ?? false))
+                    {
+                        allChecked = false;
+                        break;
+                    }
+                }
+                var checkState = !anyCheckable
+                    ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedDisabled
+                    : (allChecked ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal);
+                var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, checkState);
+                var gx = e.CellBounds.Left + S(6);
+                var gy = e.CellBounds.Top + Math.Max(2, (e.CellBounds.Height - glyph.Height) / 2);
+                CheckBoxRenderer.DrawCheckBox(e.Graphics, new Point(gx, gy), checkState);
+
+                var textRect = new Rectangle(gx + glyph.Width + S(4), e.CellBounds.Top, Math.Max(10, e.CellBounds.Right - (gx + glyph.Width + S(4))), e.CellBounds.Height);
+                TextRenderer.DrawText(e.Graphics, "选择", grid.ColumnHeadersDefaultCellStyle.Font ?? grid.Font, textRect, grid.ColumnHeadersDefaultCellStyle.ForeColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                e.Handled = true;
+            };
+            grid.ColumnHeaderMouseClick += (s, e) =>
+            {
+                if (e.ColumnIndex != col.Index) return;
+                if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                grid.EndEdit();
+                if (grid.CurrentCell != null && grid.CurrentCell.ColumnIndex == col.Index)
+                {
+                    grid.CurrentCell = null;
+                }
+                var anyUnchecked = false;
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    if (!row.Cells[col.Index].ReadOnly && !Convert.ToBoolean(row.Cells[col.Index].Value ?? false))
+                    {
+                        anyUnchecked = true;
+                        break;
+                    }
+                }
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    if (!row.Cells[col.Index].ReadOnly) row.Cells[col.Index].Value = anyUnchecked;
+                }
+                grid.InvalidateColumn(col.Index);
+            };
+            grid.CellValueChanged += (s, e) => { if (e.ColumnIndex == col.Index) grid.InvalidateCell(col.Index, -1); };
+            grid.CurrentCellDirtyStateChanged += (s, e) =>
+            {
+                if (grid.IsCurrentCellDirty && grid.CurrentCell != null && grid.CurrentCell.ColumnIndex == col.Index)
+                {
+                    grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                }
+            };
+        }
+
+        private void UpdateDownloadControlStates()
+        {
+            var isPaused = _downloadPausedModels != null && _downloadPausedModels.Count > 0 && !_downloadRunning;
+            var canStart = !_downloadRunning && !isPaused;
+            var canManage = _downloadRunning || isPaused;
+            if (_downloadStartButton != null)
+            {
+                _downloadStartButton.Enabled = canStart;
+                _downloadStartButton.BackColor = canStart ? Accent : Color.FromArgb(229, 231, 235);
+                _downloadStartButton.ForeColor = canStart ? Color.White : TextMuted;
+            }
+            if (_downloadPauseButton != null)
+            {
+                _downloadPauseButton.Enabled = canManage;
+                _downloadPauseButton.Text = isPaused ? "继续下载" : "暂停下载";
+                _downloadPauseButton.BackColor = !canManage
+                    ? Color.FromArgb(229, 231, 235)
+                    : (isPaused ? Color.FromArgb(22, 128, 92) : Color.FromArgb(217, 119, 6));
+                _downloadPauseButton.ForeColor = canManage ? Color.White : TextMuted;
+            }
+            if (_downloadCancelButton != null)
+            {
+                _downloadCancelButton.Enabled = canManage;
+                _downloadCancelButton.BackColor = canManage ? Color.FromArgb(185, 28, 28) : Color.FromArgb(229, 231, 235);
+                _downloadCancelButton.ForeColor = canManage ? Color.White : TextMuted;
+            }
+        }
+
+        private async Task TogglePauseResumeDownloadAsync()
+        {
+            if (_downloadRunning && _downloadCancellation != null)
+            {
+                _downloadPauseRequested = true;
+                _downloadCancelRequested = false;
+                if (_downloadPauseButton != null) _downloadPauseButton.Enabled = false;
+                _downloadStatus.Text = "正在暂停并保存已下载分片…";
+                _downloadCancellation.Cancel();
+                return;
+            }
+            if (!_downloadRunning && _downloadPausedModels != null && _downloadPausedModels.Count > 0 && !string.IsNullOrWhiteSpace(_downloadPausedDir))
+            {
+                var remaining = new List<ModelEntry>(_downloadPausedModels);
+                var dir = _downloadPausedDir;
+                _downloadPausedModels = null;
+                await RunDownloadQueueAsync(remaining, dir);
+            }
+        }
+
+        private async Task CancelDownloadAsync()
+        {
+            if (_downloadRunning && _downloadCancellation != null)
+            {
+                _downloadCancelRequested = true;
+                _downloadPauseRequested = false;
+                if (_downloadPauseButton != null) _downloadPauseButton.Enabled = false;
+                if (_downloadCancelButton != null) _downloadCancelButton.Enabled = false;
+                _downloadStatus.Text = "正在取消下载…";
+                _downloadCancellation.Cancel();
+                return;
+            }
+            if (_downloadPausedModels != null && _downloadPausedModels.Count > 0)
+            {
+                foreach (var target in _downloadActiveTargets) ResumableDownloader.DeletePartialFiles(target);
+                _downloadActiveTargets.Clear();
+                _downloadPausedModels = null;
+                _downloadPausedDir = null;
+                _downloadPauseRequested = false;
+                _downloadCancelRequested = false;
+                _downloadProgress.Value = 0;
+                await RefreshDownloadedStatesAsync();
+                _downloadStatus.Text = "已取消下载并清理未完成分片";
+                UpdateDownloadControlStates();
+            }
+        }
+
         private async Task DownloadSelectedModelsAsync()
         {
-            if (_downloadCancellation != null) { MessageBox.Show("当前已有下载任务。"); return; }
+            if (_downloadRunning || (_downloadPausedModels != null && _downloadPausedModels.Count > 0))
+            {
+                MessageBox.Show("当前已有下载或暂停中的任务，请点击“继续下载”或“取消下载”。");
+                return;
+            }
             _modelGrid.EndEdit();
             var selected = new List<ModelEntry>();
             foreach (DataGridViewRow row in _modelGrid.Rows)
@@ -3504,22 +3709,43 @@ namespace LocalModelStudio.App
             var answer = MessageBox.Show("将从已验证来源下载 " + selected.Count + " 个模型到：\r\n" + models + "\r\n\r\n" + summary + "\r\n预计新增：" + (required / 1073741824.0).ToString("0.00") + " GiB\r\n\r\n是否继续？",
                 "确认模型下载", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) return;
+
+            _downloadProgress.Value = 0;
+            await RunDownloadQueueAsync(selected, models);
+        }
+
+        private async Task RunDownloadQueueAsync(List<ModelEntry> queue, string modelsDir)
+        {
+            _downloadRunning = true;
+            _downloadPauseRequested = false;
+            _downloadCancelRequested = false;
+            _downloadPausedDir = modelsDir;
             _downloadCancellation = new CancellationTokenSource();
+            UpdateDownloadControlStates();
+
             var completed = new List<string>();
             var failed = new List<string>();
-            var cancelled = false;
+            var pausedIndex = -1;
+            var cancelledByUser = false;
+
             try
             {
-                Directory.CreateDirectory(models);
-                for (var index = 0; index < selected.Count; index++)
+                _downloadActiveTargets.Clear();
+                foreach (var m in queue)
                 {
-                    var model = selected[index];
-                    var destination = Path.Combine(models, model.FileName);
+                    if (!string.IsNullOrWhiteSpace(modelsDir) && !string.IsNullOrWhiteSpace(m.FileName))
+                        _downloadActiveTargets.Add(Path.Combine(modelsDir, m.FileName));
+                }
+                Directory.CreateDirectory(modelsDir);
+                for (var index = 0; index < queue.Count; index++)
+                {
+                    var model = queue[index];
+                    var destination = Path.Combine(modelsDir, model.FileName);
                     var number = index + 1;
                     var progress = new Progress<DownloadProgress>(p =>
                     {
                         _downloadProgress.Value = Math.Max(0, Math.Min(100, p.Percentage));
-                        _downloadStatus.Text = "[" + number + "/" + selected.Count + "] " + model.DisplayName + "  " + p.Percentage + "%  " + (p.BytesPerSecond / 1048576.0).ToString("0.0") + " MiB/s";
+                        _downloadStatus.Text = "[" + number + "/" + queue.Count + "] " + model.DisplayName + "  " + p.Percentage + "%  " + (p.BytesPerSecond / 1048576.0).ToString("0.0") + " MiB/s";
                     });
                     try
                     {
@@ -3527,18 +3753,56 @@ namespace LocalModelStudio.App
                             await downloader.DownloadAsync(new DownloadRequest { Source = new Uri(model.DownloadUrls[0]), Destination = destination, Sha256 = model.Sha256, Segments = 4 }, progress, _downloadCancellation.Token);
                         completed.Add(model.DisplayName);
                     }
-                    catch (OperationCanceledException) { cancelled = true; break; }
-                    catch (Exception ex) { failed.Add(model.DisplayName + "：" + ex.Message); }
+                    catch (OperationCanceledException)
+                    {
+                        if (_downloadPauseRequested) pausedIndex = index;
+                        else cancelledByUser = true;
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed.Add(model.DisplayName + "：" + ex.Message);
+                    }
                 }
-                _downloadProgress.Value = completed.Count == selected.Count ? 100 : 0;
-                _downloadStatus.Text = cancelled ? "已暂停，分片已保留，可继续" : "批量任务完成：成功 " + completed.Count + "，失败 " + failed.Count;
-                await RefreshDownloadedStatesAsync();
-                var result = new StringBuilder().AppendLine("成功：" + completed.Count).AppendLine("失败：" + failed.Count);
-                if (failed.Count > 0) { result.AppendLine(); foreach (var item in failed) result.AppendLine("• " + item); }
-                MessageBox.Show(result.ToString(), cancelled ? "下载已暂停" : "批量下载完成", MessageBoxButtons.OK, failed.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
-            catch (Exception ex) { _downloadStatus.Text = "下载失败"; MessageBox.Show(ex.Message, "下载失败", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-            finally { _downloadCancellation.Dispose(); _downloadCancellation = null; }
+            finally
+            {
+                if (_downloadCancellation != null) { _downloadCancellation.Dispose(); _downloadCancellation = null; }
+                _downloadRunning = false;
+            }
+
+            if (pausedIndex >= 0)
+            {
+                _downloadPausedModels = queue.GetRange(pausedIndex, queue.Count - pausedIndex);
+                UpdateDownloadControlStates();
+                await RefreshDownloadedStatesAsync();
+                _downloadStatus.Text = "已暂停（已保留断点分片），点击“继续下载”可恢复";
+                return;
+            }
+
+            if (cancelledByUser || _downloadCancelRequested)
+            {
+                foreach (var target in _downloadActiveTargets) ResumableDownloader.DeletePartialFiles(target);
+                _downloadActiveTargets.Clear();
+                _downloadPausedModels = null;
+                _downloadPausedDir = null;
+                _downloadProgress.Value = 0;
+                UpdateDownloadControlStates();
+                await RefreshDownloadedStatesAsync();
+                _downloadStatus.Text = "已取消下载并清理未完成分片";
+                return;
+            }
+
+            _downloadActiveTargets.Clear();
+            _downloadPausedModels = null;
+            _downloadPausedDir = null;
+            _downloadProgress.Value = completed.Count == queue.Count ? 100 : 0;
+            UpdateDownloadControlStates();
+            await RefreshDownloadedStatesAsync();
+            _downloadStatus.Text = "批量任务完成：成功 " + completed.Count + "，失败 " + failed.Count;
+            var result = new StringBuilder().AppendLine("成功：" + completed.Count).AppendLine("失败：" + failed.Count);
+            if (failed.Count > 0) { result.AppendLine(); foreach (var item in failed) result.AppendLine("• " + item); }
+            MessageBox.Show(result.ToString(), "批量下载完成", MessageBoxButtons.OK, failed.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
 
         private async void BrowseDownloadDirectory()
@@ -3615,16 +3879,6 @@ namespace LocalModelStudio.App
             _localModelRecommendations.Clear();
             ApplyModelTypeFilter();
             await RefreshDownloadedStatesAsync();
-        }
-
-        private void SelectAllDownloadableModels()
-        {
-            foreach (DataGridViewRow row in _modelGrid.Rows) { var model = row.Tag as ModelEntry; if (model != null && model.IsDownloadEnabled) row.Cells[0].Value = true; }
-        }
-
-        private void ClearModelSelection()
-        {
-            foreach (DataGridViewRow row in _modelGrid.Rows) if (!row.Cells[0].ReadOnly) row.Cells[0].Value = false;
         }
 
         private async Task RefreshDownloadedStatesAsync()
@@ -4538,11 +4792,6 @@ namespace LocalModelStudio.App
             }
         }
 
-        private void CancelDownload()
-        {
-            if (_downloadCancellation != null) _downloadCancellation.Cancel();
-        }
-
         private void BrowseRuntime()
         {
             using (var dialog = new FolderBrowserDialog { Description = "选择包含 llama-server.exe 的已审计运行时目录" })
@@ -4642,7 +4891,8 @@ namespace LocalModelStudio.App
                     SourceModelPath = _modelPath.Text.Trim(), ModelSha256 = matched == null ? null : matched.Sha256,
                     TemplateSourcePath = string.IsNullOrWhiteSpace(_templatePath.Text) || string.Equals(_templatePath.Text.Trim(), BuiltInTemplateText, StringComparison.Ordinal) ? null : _templatePath.Text.Trim(),
                     IsMoe = matched == null ? _deployMoe.Checked : matched.IsMoe, Port = (int)_deployPort.Value,
-                    ContextSize = (int)_deployContext.Value, AllowLan = _deployLan.Checked
+                    ContextSize = (int)_deployContext.Value, AllowLan = _deployLan.Checked,
+                    WebUiLanguage = SelectedWebUiLanguage()
                 };
                 UpdateServiceStatusText("正在导入运行时并创建硬链接…", TextPrimary);
                 _explicitlyClearedDeployment = false;
@@ -4700,6 +4950,7 @@ namespace LocalModelStudio.App
                 if (_deployContext != null) _deployContext.Value = 8192;
                 if (_deployMoe != null) _deployMoe.Checked = false;
                 if (_deployLan != null) _deployLan.Checked = false;
+                if (_deployWebUiLanguage != null) _deployWebUiLanguage.SelectedIndex = 0;
                 _explicitlyClearedDeployment = true;
                 _activeProfile = null;
                 _lastServiceRunning = false;
@@ -4765,17 +5016,34 @@ namespace LocalModelStudio.App
             }
         }
 
+        private string SelectedWebUiLanguage()
+        {
+            return _deployWebUiLanguage != null && _deployWebUiLanguage.SelectedIndex == 1 ? "en" : "zh-CN";
+        }
+
         private void ApplyProfileFields(DeploymentProfile profile)
         {
             if (profile == null) return;
-            _instanceId.Text = profile.InstanceId;
-            _deployPort.Value = profile.Port;
-            _deployContext.Value = profile.ContextSize;
-            _deployMoe.Checked = profile.IsMoe;
-            _deployLan.Checked = profile.AllowLan;
-            _runtimePath.Text = profile.RuntimeDirectory;
-            _modelPath.Text = profile.ModelPath;
-            _templatePath.Text = profile.TemplatePath ?? BuiltInTemplateText;
+            _suppressAutoConfigure = true;
+            try
+            {
+                _instanceId.Text = profile.InstanceId;
+                _deployPort.Value = profile.Port;
+                _deployContext.Value = profile.ContextSize;
+                _deployMoe.Checked = profile.IsMoe;
+                _deployLan.Checked = profile.AllowLan;
+                if (_deployWebUiLanguage != null)
+                {
+                    _deployWebUiLanguage.SelectedIndex = string.Equals(profile.WebUiLanguage, "en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                }
+                _runtimePath.Text = profile.RuntimeDirectory;
+                _modelPath.Text = profile.ModelPath;
+                _templatePath.Text = profile.TemplatePath ?? BuiltInTemplateText;
+            }
+            finally
+            {
+                _suppressAutoConfigure = false;
+            }
             SyncDeployModelChoiceToPath(profile.ModelPath, "[已安装实例]");
             UpdateServiceStatusText("已加载实例：" + profile.DisplayName, TextPrimary);
             UpdateEndpointBadge();
@@ -4856,6 +5124,12 @@ namespace LocalModelStudio.App
                 {
                     await RefreshServiceStatusAsync();
                     return;
+                }
+                var desiredWebLang = SelectedWebUiLanguage();
+                if (!string.Equals(_activeProfile.WebUiLanguage, desiredWebLang, StringComparison.OrdinalIgnoreCase))
+                {
+                    _activeProfile.WebUiLanguage = desiredWebLang;
+                    new DeploymentBuilder().Save(_activeProfile);
                 }
                 var process = _managedService.Start(_activeProfile);
                 UpdateServiceStatusText("正在加载模型，PID " + process.Id + "…", Color.DarkOrange);

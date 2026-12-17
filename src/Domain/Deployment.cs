@@ -26,6 +26,7 @@ namespace LocalModelStudio.Domain
         public int? GpuLayers { get; set; }
         public string CacheTypeK { get; set; }
         public string CacheTypeV { get; set; }
+        public string WebUiLanguage { get; set; }
         public string CompatibilityFallback { get; set; }
         public DateTime CreatedAt { get; set; }
     }
@@ -43,6 +44,7 @@ namespace LocalModelStudio.Domain
         public int Port { get; set; }
         public int ContextSize { get; set; }
         public bool AllowLan { get; set; }
+        public string WebUiLanguage { get; set; }
     }
 
     internal sealed class ServiceStatus

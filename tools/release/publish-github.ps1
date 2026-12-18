@@ -74,18 +74,24 @@ try {
     $zipPath = Join-Path $releaseDir $manifest.package
     if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) { throw "Package zip not found: $zipPath" }
 
+    function Invoke-NativeQuiet([scriptblock]$Action) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $Action 2>$null } finally { $ErrorActionPreference = $prevEap }
+    }
+
     $generatedNotes = Join-Path $releaseDir ("release-notes-$Version.md")
     if ([string]::IsNullOrWhiteSpace($NotesFile)) {
-        $prevTag = (& git describe --tags --abbrev=0 --match 'v*' 2>$null)
+        $prevTag = Invoke-NativeQuiet { git describe --tags --abbrev=0 --match 'v*' }
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prevTag)) {
             $logRange = 'HEAD'
         } elseif ($prevTag.Trim().Equals($tagName, [StringComparison]::OrdinalIgnoreCase)) {
-            $olderTag = (& git describe --tags --abbrev=0 --match 'v*' "$tagName^" 2>$null)
+            $olderTag = Invoke-NativeQuiet { git describe --tags --abbrev=0 --match 'v*' "$tagName^" }
             $logRange = if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($olderTag)) { "$($olderTag.Trim())..HEAD" } else { 'HEAD' }
         } else {
             $logRange = "$($prevTag.Trim())..HEAD"
         }
-        $commits = & git log $logRange --no-merges --pretty=format:'- %s (%h)' 2>$null
+        $commits = Invoke-NativeQuiet { git log $logRange --no-merges --pretty=format:'- %s (%h)' }
         $commitBlock = if ($commits) { ($commits -join "`r`n") } else { "- Release $tagName" }
         $sizeFormatted = ([int64]$manifest.size).ToString('N0')
         $notesContent = @"
@@ -145,10 +151,11 @@ $commitBlock
 
     Write-Host "[6/6] Tagging $tagName, pushing to $Remote, and publishing GitHub Release..."
     $headSha = (& git rev-parse HEAD).Trim()
-    $existingTagSha = (& git rev-list -n 1 $tagName 2>$null)
-    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($existingTagSha)) {
-        if (-not $existingTagSha.Trim().Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Tag $tagName already exists at $($existingTagSha.Trim()), not HEAD ($headSha)."
+    $existingTag = (& git tag -l $tagName).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($existingTag)) {
+        $existingTagSha = (& git rev-list -n 1 $tagName).Trim()
+        if (-not $existingTagSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Tag $tagName already exists at $existingTagSha, not HEAD ($headSha)."
         }
     } else {
         & git tag -a $tagName -m "Release $tagName"
@@ -160,7 +167,7 @@ $commitBlock
     & git push $Remote $tagName
     if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tagName to $Remote." }
 
-    & gh release view $tagName 1>$null 2>$null
+    Invoke-NativeQuiet { gh release view $tagName 1>$null } | Out-Null
     $releaseExists = ($LASTEXITCODE -eq 0)
     if ($releaseExists) {
         if (-not $UpdateExisting) {

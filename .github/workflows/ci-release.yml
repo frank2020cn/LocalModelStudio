@@ -91,8 +91,12 @@ jobs:
           $manifest = Get-Content -LiteralPath 'artifacts\release\release-manifest.json' -Raw -Encoding UTF8 | ConvertFrom-Json
           $zipPath = "artifacts\release\$($manifest.package)"
           $manifestPath = 'artifacts\release\release-manifest.json'
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
           $prevTag = (& git describe --tags --abbrev=0 --match 'v*' "$tag^" 2>$null)
-          $range = if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTag)) { "$($prevTag.Trim())..$tag" } else { $tag }
+          $prevExit = $LASTEXITCODE
+          $ErrorActionPreference = $prevEap
+          $range = if ($prevExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTag)) { "$($prevTag.Trim())..$tag" } else { $tag }
           $commits = & git log $range --no-merges --pretty=format:'- %s (%h)' 2>$null
           $commitBlock = if ($commits) { ($commits -join "`r`n") } else { "- Release $tag" }
           $sizeFormatted = ([int64]$manifest.size).ToString('N0')
@@ -128,8 +132,11 @@ jobs:
           ``````
           "@
           [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
+          $ErrorActionPreference = 'Continue'
           & gh release view $tag 1>$null 2>$null
-          if ($LASTEXITCODE -eq 0) {
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
             & gh release upload $tag $zipPath $manifestPath --clobber
             if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
             & gh release edit $tag --title "LocalModel Studio $tag" --notes-file $notesFile

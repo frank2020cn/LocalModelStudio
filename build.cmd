@@ -29,7 +29,8 @@ if not exist "%OUT%" mkdir "%OUT%"
   "%ROOT%src\Diagnostics\DiagnosticBundle.cs" ^
   "%ROOT%src\Validation\HardwareMatrixValidator.cs" ^
   "%ROOT%src\Automation\AutoDeploymentResolver.cs" ^
-  "%ROOT%src\App\Program.cs" "%ROOT%src\App\MainForm.cs"
+  "%ROOT%src\Updates\AppUpdateService.cs" ^
+  "%ROOT%src\App\AppInfo.cs" "%ROOT%src\App\AssemblyInfo.cs" "%ROOT%src\App\Program.cs" "%ROOT%src\App\MainForm.cs"
 
 if errorlevel 1 exit /b 1
 echo Built: %OUT%\LocalModelStudio.exe

@@ -9,6 +9,7 @@ using LocalModelStudio.Runtime;
 using LocalModelStudio.Benchmarking;
 using LocalModelStudio.Diagnostics;
 using LocalModelStudio.Automation;
+using LocalModelStudio.Updates;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -30,10 +31,10 @@ namespace LocalModelStudio.App
 {
     internal sealed class MainForm : Form
     {
-        private const string AppVersion = "0.16.6";
-        private const string DefaultProjectGitHubUrl = "https://github.com/frank2020cn/LocalModelStudio";
-        private const string OfficialEngineGitHubUrl = "https://github.com/ggml-org/llama.cpp";
-        private const string HuggingFaceHomeUrl = "https://huggingface.co/";
+        private const string AppVersion = AppInfo.Version;
+        private const string DefaultProjectGitHubUrl = AppInfo.DefaultGitHubUrl;
+        private const string OfficialEngineGitHubUrl = AppInfo.OfficialEngineGitHubUrl;
+        private const string HuggingFaceHomeUrl = AppInfo.HuggingFaceHomeUrl;
         private const int WmDpiChanged = 0x02E0;
 
         private static readonly Color Canvas = Color.FromArgb(245, 246, 248);
@@ -173,7 +174,14 @@ namespace LocalModelStudio.App
         private TextBox _helpRepoBox;
         private TextBox _helpUpdateStatus;
         private TextBox _helpEngineStatus;
+        private ProgressBar _updateDownloadProgress;
+        private CheckBox _autoCheckUpdatesCheck;
+        private Button _checkUpdateButton;
+        private Button _applyOnlineUpdateButton;
+        private Button _headerUpdateButton;
         private string _latestAppReleaseUrl;
+        private AppUpdateCheckResult _latestAppRelease;
+        private bool _appUpdateInFlight;
         private bool _lastServiceRunning;
         private int _lastDeploySplitH;
         private float _lastDeploySplitDpi;
@@ -332,7 +340,15 @@ namespace LocalModelStudio.App
             _resizeDebounceTimer.Tick += (s, e) => { _resizeDebounceTimer.Stop(); ApplyResponsiveMetrics(false); };
 
             KeyDown += OnFormKeyDown;
-            Shown += async (s, e) => await ScanAsync();
+            Shown += async (s, e) =>
+            {
+                ApplyStartupUpdateNotice();
+                await ScanAsync();
+                if (AppUpdateService.LoadSettings().AutoCheckOnStartup)
+                {
+                    var ignored = AutoCheckForUpdatesAsync();
+                }
+            };
             Resize += (s, e) =>
             {
                 if (WindowState == FormWindowState.Minimized) return;
@@ -464,13 +480,14 @@ namespace LocalModelStudio.App
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1,
+                ColumnCount = 2,
                 RowCount = 1,
                 BackColor = Surface,
                 Padding = SPad(22, 12, 22, 12),
                 Margin = new Padding(0)
             };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row.Paint += (s, e) =>
             {
                 using (var pen = new Pen(Border))
@@ -516,7 +533,13 @@ namespace LocalModelStudio.App
             textStack.Controls.Add(_headline, 0, 1);
             textStack.Controls.Add(_summary, 0, 2);
 
+            _headerUpdateButton = ActionButton("发现新版本 · 立即更新", Color.FromArgb(2, 132, 199), new Func<Task>(OpenHelpAndApplyUpdateAsync));
+            _headerUpdateButton.Visible = false;
+            _headerUpdateButton.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+            _headerUpdateButton.Margin = SPad(12, 4, 0, 0);
+
             row.Controls.Add(textStack, 0, 0);
+            row.Controls.Add(_headerUpdateButton, 1, 0);
             return row;
         }
 
@@ -1685,15 +1708,48 @@ namespace LocalModelStudio.App
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true,
                 BackColor = Surface,
-                Tag = S(8)
+                Tag = S(6)
             };
-            updateActions.Controls.Add(ActionButton("检查软件更新", Accent, new Func<Task>(CheckSoftwareUpdateAsync)));
-            updateActions.Controls.Add(ActionButton("手动下载更新", Color.FromArgb(75, 85, 99), new Action(OpenProjectReleasesPage)));
+            _checkUpdateButton = ActionButton("检查软件更新", Accent, new Func<Task>(CheckSoftwareUpdateAsync));
+            _applyOnlineUpdateButton = ActionButton("立即在线更新", Color.FromArgb(5, 150, 105), new Func<Task>(ApplyOnlineUpdateAsync));
+            _applyOnlineUpdateButton.Enabled = false;
+            updateActions.Controls.Add(_checkUpdateButton);
+            updateActions.Controls.Add(_applyOnlineUpdateButton);
+            updateActions.Controls.Add(ActionButton("打开发布下载页", Color.FromArgb(75, 85, 99), new Action(OpenProjectReleasesPage)));
             updateActions.Controls.Add(ActionButton("检查 llama.cpp 引擎更新", Color.FromArgb(2, 132, 199), new Func<Task>(CheckLlamaCppUpdateAsync)));
             updateActions.Controls.Add(ActionButton("打开本地发布目录", Color.FromArgb(75, 85, 99), new Action(OpenLocalReleaseDirectory)));
 
+            var initialUpdateSettings = AppUpdateService.LoadSettings();
+            _autoCheckUpdatesCheck = new CheckBox
+            {
+                Text = "启动时自动检查 GitHub 新版本并提醒（仅只读查询 Release，不静默重启）",
+                Checked = initialUpdateSettings.AutoCheckOnStartup,
+                AutoSize = true,
+                BackColor = Surface,
+                ForeColor = TextPrimary,
+                Tag = S(6)
+            };
+            _autoCheckUpdatesCheck.CheckedChanged += (s, e) =>
+            {
+                AppUpdateService.SaveSettings(new AppUpdateSettings
+                {
+                    AutoCheckOnStartup = _autoCheckUpdatesCheck.Checked,
+                    GitHubRepoUrl = _helpRepoBox != null ? _helpRepoBox.Text : DefaultProjectGitHubUrl
+                });
+            };
+
+            _updateDownloadProgress = new ProgressBar
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Height = S(10),
+                Visible = false,
+                Tag = S(6)
+            };
+
             _helpUpdateStatus = SelectableText();
-            _helpUpdateStatus.Text = "当前版本 v" + AppVersion + "。点击“检查软件更新”可向 GitHub 仓库查询最新 Release，或点击“手动下载更新”前往发布下载页。";
+            _helpUpdateStatus.Text = "当前版本 v" + AppVersion + "。支持启动自动检测与一键在线热更新（4 分片下载 + SHA-256 校验 + 自动备份替换重启）。";
             _helpUpdateStatus.ForeColor = TextPrimary;
             _helpUpdateStatus.Tag = S(6);
 
@@ -1703,6 +1759,8 @@ namespace LocalModelStudio.App
             _helpEngineStatus.Tag = 0;
 
             updateCard.Controls.Add(updateActions);
+            updateCard.Controls.Add(_autoCheckUpdatesCheck);
+            updateCard.Controls.Add(_updateDownloadProgress);
             updateCard.Controls.Add(_helpUpdateStatus);
             updateCard.Controls.Add(_helpEngineStatus);
 
@@ -1720,7 +1778,7 @@ namespace LocalModelStudio.App
             linksGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             linksGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            _helpRepoBox = new TextBox { Text = LoadProjectGitHubUrl(), Dock = DockStyle.None, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = SPad(0, 2, 10, 2) };
+            _helpRepoBox = new TextBox { Text = AppUpdateService.LoadRepoUrl(), Dock = DockStyle.None, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = SPad(0, 2, 10, 2) };
             _helpRepoBox.Leave += (s, e) => PersistProjectGitHubUrl(_helpRepoBox.Text);
             AddHelpLinkRow(linksGrid, 0, "项目 GitHub 地址", _helpRepoBox, "打开 GitHub", Accent, OpenConfiguredGitHubUrl);
 
@@ -1798,11 +1856,22 @@ namespace LocalModelStudio.App
                 var cy = padY;
                 foreach (Control child in card.Controls)
                 {
+                    if (!child.Visible) continue;
                     if (child is SelectableLabel || child is Label)
                     {
                         child.MaximumSize = new Size(contentW, 0);
                         child.Location = new Point(padX, cy);
                         child.Size = child.GetPreferredSize(new Size(contentW, 0));
+                    }
+                    else if (child is CheckBox)
+                    {
+                        child.MaximumSize = new Size(contentW, 0);
+                        var pref = child.GetPreferredSize(new Size(contentW, 0));
+                        child.Bounds = new Rectangle(padX, cy, Math.Min(contentW, pref.Width + S(8)), pref.Height);
+                    }
+                    else if (child is ProgressBar)
+                    {
+                        child.Bounds = new Rectangle(padX, cy, contentW, S(10));
                     }
                     else if (child is TextBox)
                     {
@@ -1834,37 +1903,18 @@ namespace LocalModelStudio.App
             _helpStack.Invalidate(true);
         }
 
-        private static string GitHubUrlSettingsPath()
-        {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalModelStudio", "github-repo.txt");
-        }
-
-        private static string LoadProjectGitHubUrl()
-        {
-            try
-            {
-                var path = GitHubUrlSettingsPath();
-                if (File.Exists(path))
-                {
-                    var text = File.ReadAllText(path, Encoding.UTF8).Trim();
-                    if (!string.IsNullOrWhiteSpace(text) && !string.Equals(text, "https://github.com/LocalModelStudio/LocalModelStudio", StringComparison.OrdinalIgnoreCase)) return text;
-                }
-            }
-            catch { }
-            return DefaultProjectGitHubUrl;
-        }
-
         private void PersistProjectGitHubUrl(string candidate)
         {
-            var raw = string.IsNullOrWhiteSpace(candidate) ? DefaultProjectGitHubUrl : candidate.Trim();
-            try
+            var saved = AppUpdateService.SaveRepoUrl(candidate);
+            if (_helpRepoBox != null && _helpRepoBox.Text != saved) _helpRepoBox.Text = saved;
+            if (_autoCheckUpdatesCheck != null)
             {
-                var path = GitHubUrlSettingsPath();
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, raw, new UTF8Encoding(false));
-                if (_helpRepoBox != null && _helpRepoBox.Text != raw) _helpRepoBox.Text = raw;
+                AppUpdateService.SaveSettings(new AppUpdateSettings
+                {
+                    AutoCheckOnStartup = _autoCheckUpdatesCheck.Checked,
+                    GitHubRepoUrl = saved
+                });
             }
-            catch { }
         }
 
         private void OpenConfiguredGitHubUrl()
@@ -1904,91 +1954,140 @@ namespace LocalModelStudio.App
             catch (Exception ex) { MessageBox.Show("无法打开链接：" + ex.Message, "打开链接失败", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
-        private static string ExtractGitHubSlug(string url)
-        {
-            if (string.IsNullOrWhiteSpace(url)) return null;
-            Uri uri;
-            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) return null;
-            if (!string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase)) return null;
-            var parts = uri.AbsolutePath.Trim('/').Split('/');
-            if (parts.Length < 2) return null;
-            var repo = parts[1].EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? parts[1].Substring(0, parts[1].Length - 4) : parts[1];
-            return string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(repo) ? null : parts[0] + "/" + repo;
-        }
-
         private static async Task<Dictionary<string, object>> FetchLatestGitHubReleaseAsync(string repoSlug)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate })
             using (var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) })
             {
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("LocalModelStudio/" + AppVersion);
+                http.DefaultRequestHeaders.UserAgent.ParseAdd(AppInfo.UserAgent);
                 var json = await http.GetStringAsync("https://api.github.com/repos/" + repoSlug + "/releases/latest").ConfigureAwait(false);
                 return new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as Dictionary<string, object>;
             }
         }
 
-        private static int CompareSemanticVersions(string remoteTag, string currentVersion)
+        private void ApplyStartupUpdateNotice()
         {
-            var rParts = ParseVersionNumbers(remoteTag);
-            var cParts = ParseVersionNumbers(currentVersion);
-            for (var i = 0; i < Math.Max(rParts.Length, cParts.Length); i++)
+            var notice = AppUpdateService.ConsumeStartupUpdateStatus();
+            if (notice == null || !notice.HasNotice) return;
+            if (_helpUpdateStatus != null)
             {
-                var rv = i < rParts.Length ? rParts[i] : 0;
-                var cv = i < cParts.Length ? cParts[i] : 0;
-                if (rv != cv) return rv.CompareTo(cv);
+                _helpUpdateStatus.ForeColor = notice.Succeeded ? Color.FromArgb(22, 128, 92) : Color.FromArgb(185, 28, 28);
+                _helpUpdateStatus.Text = notice.Message;
             }
-            return 0;
+            if (!notice.Succeeded)
+            {
+                MessageBox.Show(notice.Message, "软件更新提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
-        private static int[] ParseVersionNumbers(string value)
+        private async Task AutoCheckForUpdatesAsync()
         {
-            if (string.IsNullOrWhiteSpace(value)) return new[] { 0 };
-            var clean = value.Trim().TrimStart('v', 'V');
-            var dash = clean.IndexOf('-');
-            if (dash >= 0) clean = clean.Substring(0, dash);
-            var tokens = clean.Split('.');
-            var list = new List<int>();
-            foreach (var t in tokens)
+            try
             {
-                int n;
-                if (int.TryParse(t, out n)) list.Add(n);
+                var url = _helpRepoBox != null ? _helpRepoBox.Text.Trim() : AppUpdateService.LoadRepoUrl();
+                if (string.IsNullOrWhiteSpace(AppUpdateService.ExtractGitHubSlug(url))) return;
+                var result = await AppUpdateService.CheckLatestAsync(url, CancellationToken.None);
+                if (IsDisposed) return;
+                ApplyUpdateCheckResultToUi(result);
             }
-            return list.Count == 0 ? new[] { 0 } : list.ToArray();
+            catch
+            {
+                // 启动后台自动检查失败时不弹窗打扰用户
+            }
+        }
+
+        private async Task OpenHelpAndApplyUpdateAsync()
+        {
+            SwitchPage(3);
+            await ApplyOnlineUpdateAsync();
+        }
+
+        private void ApplyUpdateCheckResultToUi(AppUpdateCheckResult result)
+        {
+            if (result == null) return;
+            _latestAppRelease = result;
+            _latestAppReleaseUrl = result.HtmlUrl;
+
+            if (_applyOnlineUpdateButton != null)
+                _applyOnlineUpdateButton.Enabled = result.HasUpdate && result.CanAutoUpdate;
+
+            if (result.HasUpdate)
+            {
+                if (_headerUpdateButton != null)
+                {
+                    _headerUpdateButton.Text = "发现新版本 " + result.ReleaseTag + " · 立即更新";
+                    _headerUpdateButton.Visible = true;
+                }
+                if (_navButtons.Count > 3)
+                {
+                    _navButtons[3].SubtitleText = "发现新版本 " + result.ReleaseTag + " · 可在线更新";
+                    _navButtons[3].Invalidate();
+                }
+                if (_helpUpdateStatus != null)
+                {
+                    _helpUpdateStatus.ForeColor = Accent;
+                    var sizeText = result.PackageSizeBytes > 0 ? "（安装包 " + (result.PackageSizeBytes / 1048576.0).ToString("0.00") + " MiB）" : "";
+                    var notesPreview = "";
+                    if (!string.IsNullOrWhiteSpace(result.ReleaseNotes))
+                    {
+                        var lines = result.ReleaseNotes.Replace("\r\n", "\n").Split('\n');
+                        var kept = new List<string>();
+                        foreach (var ln in lines)
+                        {
+                            var t = ln.Trim();
+                            if (string.IsNullOrEmpty(t)) continue;
+                            kept.Add(t);
+                            if (kept.Count >= 4) break;
+                        }
+                        if (kept.Count > 0) notesPreview = "\r\n更新摘要：\r\n" + string.Join("\r\n", kept);
+                    }
+                    _helpUpdateStatus.Text = result.Summary + sizeText +
+                        (result.CanAutoUpdate ? " 点击“立即在线更新”即可自动下载、校验并重启应用。" : "") +
+                        notesPreview;
+                }
+            }
+            else
+            {
+                if (_headerUpdateButton != null) _headerUpdateButton.Visible = false;
+                if (_navButtons.Count > 3)
+                {
+                    _navButtons[3].SubtitleText = "项目介绍 · 更新 · GitHub";
+                    _navButtons[3].Invalidate();
+                }
+                if (_helpUpdateStatus != null)
+                {
+                    _helpUpdateStatus.ForeColor = Color.FromArgb(22, 128, 92);
+                    _helpUpdateStatus.Text = result.Summary;
+                }
+            }
+            if (_activeNavIndex == 3) LayoutHelpPage();
         }
 
         private async Task CheckSoftwareUpdateAsync()
         {
+            if (_appUpdateInFlight) return;
             var url = _helpRepoBox != null ? _helpRepoBox.Text.Trim() : DefaultProjectGitHubUrl;
-            var slug = ExtractGitHubSlug(url);
+            var slug = AppUpdateService.ExtractGitHubSlug(url);
             if (string.IsNullOrWhiteSpace(slug))
             {
                 _helpUpdateStatus.ForeColor = Color.FromArgb(185, 28, 28);
                 _helpUpdateStatus.Text = "请输入有效的 GitHub 仓库地址（例如 https://github.com/owner/repo）。";
+                LayoutHelpPage();
                 return;
             }
+            PersistProjectGitHubUrl(url);
             _helpUpdateStatus.ForeColor = TextMuted;
             _helpUpdateStatus.Text = "正在向 GitHub 查询 " + slug + " 最新版本…";
+            if (_checkUpdateButton != null) _checkUpdateButton.Enabled = false;
             try
             {
-                var release = await FetchLatestGitHubReleaseAsync(slug);
-                var tag = release != null && release.ContainsKey("tag_name") ? Convert.ToString(release["tag_name"]) : "";
-                var htmlUrl = release != null && release.ContainsKey("html_url") ? Convert.ToString(release["html_url"]) : "";
-                _latestAppReleaseUrl = htmlUrl;
-                var cmp = CompareSemanticVersions(tag, AppVersion);
-                if (cmp > 0)
-                {
-                    _helpUpdateStatus.ForeColor = Accent;
-                    _helpUpdateStatus.Text = "发现新版本：" + tag + "（当前 v" + AppVersion + "）。点击“打开发布下载页”获取最新安装包。";
-                }
-                else
-                {
-                    _helpUpdateStatus.ForeColor = Color.FromArgb(22, 128, 92);
-                    _helpUpdateStatus.Text = "当前版本 v" + AppVersion + " 已是最新（远程最新：" + (string.IsNullOrEmpty(tag) ? "未知" : tag) + "）。";
-                }
+                var result = await AppUpdateService.CheckLatestAsync(url, CancellationToken.None);
+                ApplyUpdateCheckResultToUi(result);
             }
             catch (Exception ex)
             {
+                if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = false;
                 var manifestPath = Path.Combine(DeploymentPaths.ProjectRoot, "artifacts", "release", "release-manifest.json");
                 var localHint = "";
                 if (File.Exists(manifestPath))
@@ -2003,7 +2102,122 @@ namespace LocalModelStudio.App
                 _helpUpdateStatus.ForeColor = Color.FromArgb(180, 83, 9);
                 _helpUpdateStatus.Text = "未能从 " + slug + " 获取在线 Release（" + ex.Message + "）" + localHint + "。如需检查自有 Fork/仓库，请在下方修改并保存项目 GitHub 地址。";
             }
+            finally
+            {
+                if (_checkUpdateButton != null) _checkUpdateButton.Enabled = true;
+            }
             LayoutHelpPage();
+        }
+
+        private async Task ApplyOnlineUpdateAsync()
+        {
+            if (_appUpdateInFlight) return;
+            if (_downloadRunning)
+            {
+                MessageBox.Show("当前有模型文件正在下载中，请先等待完成或暂停模型下载后再执行软件更新。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (_latestAppRelease == null)
+            {
+                await CheckSoftwareUpdateAsync();
+                if (_latestAppRelease == null) return;
+            }
+
+            if (!_latestAppRelease.HasUpdate)
+            {
+                MessageBox.Show("当前版本 v" + AppVersion + " 已是最新，无需更新。", "软件更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!_latestAppRelease.CanAutoUpdate)
+            {
+                var openBrowser = MessageBox.Show(
+                    "检测到新版本 " + _latestAppRelease.ReleaseTag + "，但该发布缺少可自动校验的 Windows x64 安装包或 SHA-256。\r\n是否打开 GitHub 发布页面手动下载？",
+                    "无法自动校验更新",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (openBrowser == DialogResult.Yes) OpenProjectReleasesPage();
+                return;
+            }
+
+            var sizeDesc = _latestAppRelease.PackageSizeBytes > 0
+                ? (_latestAppRelease.PackageSizeBytes / 1048576.0).ToString("0.00") + " MiB"
+                : "未知大小";
+            var confirm = MessageBox.Show(
+                "准备在线更新 LocalModel Studio：\r\n" +
+                "• 当前版本：v" + AppVersion + "\r\n" +
+                "• 最新版本：" + _latestAppRelease.ReleaseTag + "\r\n" +
+                "• 更新包：" + _latestAppRelease.PackageFileName + "（" + sizeDesc + "）\r\n" +
+                "• SHA-256：" + _latestAppRelease.PackageSha256 + "\r\n\r\n" +
+                "程序将自动下载并校验完整性，随后备份旧版本、完成热替换并自动重启（不会影响已下载模型、运行时和托管实例）。是否立即更新？",
+                "确认在线热更新",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
+            _appUpdateInFlight = true;
+            if (_checkUpdateButton != null) _checkUpdateButton.Enabled = false;
+            if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = false;
+            if (_headerUpdateButton != null) _headerUpdateButton.Enabled = false;
+            if (_updateDownloadProgress != null)
+            {
+                _updateDownloadProgress.Value = 0;
+                _updateDownloadProgress.Visible = true;
+            }
+            LayoutHelpPage();
+
+            try
+            {
+                var progress = new Progress<DownloadProgress>(p =>
+                {
+                    if (IsDisposed) return;
+                    if (_updateDownloadProgress != null)
+                        _updateDownloadProgress.Value = Math.Max(0, Math.Min(100, p.Percentage));
+                    if (_helpUpdateStatus != null)
+                    {
+                        var speedMb = p.BytesPerSecond / (1024.0 * 1024.0);
+                        _helpUpdateStatus.ForeColor = Accent;
+                        _helpUpdateStatus.Text = "正在下载更新包 " + _latestAppRelease.ReleaseTag + "：" + p.Percentage + "%（" +
+                            (p.DownloadedBytes / 1048576.0).ToString("0.00") + " / " +
+                            (p.TotalBytes > 0 ? (p.TotalBytes / 1048576.0).ToString("0.00") : "?") + " MiB，" +
+                            speedMb.ToString("0.00") + " MB/s）";
+                    }
+                });
+
+                var zipPath = await AppUpdateService.DownloadPackageAsync(_latestAppRelease, progress, CancellationToken.None);
+                if (_updateDownloadProgress != null) _updateDownloadProgress.Value = 100;
+                if (_helpUpdateStatus != null)
+                {
+                    _helpUpdateStatus.ForeColor = Color.FromArgb(22, 128, 92);
+                    _helpUpdateStatus.Text = "更新包 SHA-256 校验通过，正在启动热更新替换程序并准备重启…";
+                }
+
+                AppUpdateService.StageAndLaunchHotUpdate(_latestAppRelease, zipPath);
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                if (_updateDownloadProgress != null) _updateDownloadProgress.Visible = false;
+                if (_helpUpdateStatus != null)
+                {
+                    _helpUpdateStatus.ForeColor = Color.FromArgb(185, 28, 28);
+                    _helpUpdateStatus.Text = "在线更新失败：" + ex.Message;
+                }
+                LayoutHelpPage();
+                MessageBox.Show("在线更新失败：" + ex.Message, "更新失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _appUpdateInFlight = false;
+                if (!IsDisposed)
+                {
+                    if (_checkUpdateButton != null) _checkUpdateButton.Enabled = true;
+                    if (_applyOnlineUpdateButton != null)
+                        _applyOnlineUpdateButton.Enabled = _latestAppRelease != null && _latestAppRelease.HasUpdate && _latestAppRelease.CanAutoUpdate;
+                    if (_headerUpdateButton != null) _headerUpdateButton.Enabled = true;
+                }
+            }
         }
 
         private async Task CheckLlamaCppUpdateAsync()

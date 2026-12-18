@@ -1,6 +1,12 @@
-param([string]$Version = '0.5.0')
+param([string]$Version = 'auto')
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version.Equals('auto', [StringComparison]::OrdinalIgnoreCase)) {
+    $appInfo = Get-Content (Join-Path $root 'src\App\AppInfo.cs') -Raw -Encoding UTF8
+    $m = [regex]::Match($appInfo, 'public\s+const\s+string\s+Version\s*=\s*"([^"]+)"')
+    if (-not $m.Success) { throw 'Cannot resolve AppInfo.Version.' }
+    $Version = $m.Groups[1].Value.Trim()
+}
 $release = Join-Path $root 'artifacts\release'
 & (Join-Path $root 'tools\release\package-release.ps1') -Version $Version -OutputDirectory $release | Out-Null
 $manifest = Get-Content (Join-Path $release 'release-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json

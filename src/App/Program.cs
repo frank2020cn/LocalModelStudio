@@ -10,6 +10,7 @@ using LocalModelStudio.Benchmarking;
 using LocalModelStudio.Diagnostics;
 using LocalModelStudio.Validation;
 using LocalModelStudio.Automation;
+using LocalModelStudio.Updates;
 using System.Linq;
 using System;
 using System.IO;
@@ -173,6 +174,18 @@ namespace LocalModelStudio.App
                     File.WriteAllText(Path.GetFullPath(args[2]), new JavaScriptSerializer().Serialize(result), new UTF8Encoding(false)); return;
                 }
                 catch (Exception ex) { File.WriteAllText(Path.GetFullPath(args[2]), new JavaScriptSerializer().Serialize(new { Error = ex.ToString() }), new UTF8Encoding(false)); Environment.ExitCode = 2; return; }
+            }
+            if (args.Length == 1 && string.Equals(args[0], "--version", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine(AppInfo.Version);
+                return;
+            }
+            if ((args.Length == 2 || args.Length == 3) && string.Equals(args[0], "--check-update", StringComparison.OrdinalIgnoreCase))
+            {
+                var repoUrl = args.Length == 3 ? args[2] : AppUpdateService.LoadRepoUrl();
+                var updateResult = AppUpdateService.CheckLatestAsync(repoUrl, CancellationToken.None).GetAwaiter().GetResult();
+                File.WriteAllText(Path.GetFullPath(args[1]), new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(updateResult), new UTF8Encoding(false));
+                return;
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);

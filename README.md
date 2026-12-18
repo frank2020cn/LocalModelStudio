@@ -60,6 +60,8 @@ M5 发布、更新、回滚与多机型验证：
 - 更新前备份管理程序文件，失败时自动尝试恢复
 - 回滚仅接受安装根目录内部且标记完整的备份
 - 发布包明确排除 GGUF、llama.cpp 运行时、实例、日志及下载缓存
+- 支持启动自动检查 GitHub Release 并在应用内一键在线热更新（4 分片下载 + SHA-256 校验 + 备份替换重启）
+- 提供 `tools\release\publish-github.ps1` 与 `.github\workflows\ci-release.yml` 完成自动测试、打标与 GitHub Release 发布
 - 使用 7 组合成硬件快照验证 8GB–64GB RAM、CPU-only、6GB–24GB VRAM 和磁盘不足分支
 
 ## 构建

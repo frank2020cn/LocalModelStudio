@@ -1,0 +1,140 @@
+name: Build, Test and GitHub Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve application version
+        id: ver
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appInfo = Get-Content -LiteralPath 'src\App\AppInfo.cs' -Raw -Encoding UTF8
+          $m = [regex]::Match($appInfo, 'public\s+const\s+string\s+Version\s*=\s*"([^"]+)"')
+          if (-not $m.Success) { throw 'Cannot parse AppInfo.Version.' }
+          $version = $m.Groups[1].Value.Trim()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tagVer = $env:GITHUB_REF_NAME.TrimStart('v', 'V')
+            if ($tagVer -ne $version) {
+              throw "Tag version ($tagVer) does not match AppInfo.Version ($version)."
+            }
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Build Windows x64 binary
+        shell: cmd
+        run: build.cmd
+
+      - name: Run hardware matrix validation
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath '.\artifacts\LocalModelStudio.exe' -ArgumentList @('--validate-matrix', 'artifacts\matrix-ci') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Hardware matrix validation failed with exit code $($p.ExitCode)." }
+
+      - name: Run resumable download & SHA-256 test
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tests\run-download-test.ps1
+
+      - name: Run release install, update and rollback test
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $res = .\tests\run-release-test.ps1 -Version '${{ steps.ver.outputs.version }}'
+          if ($res.Result -ne 'PASS') { throw 'Release test failed.' }
+
+      - name: Package final release assets
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tools\release\package-release.ps1 -Version '${{ steps.ver.outputs.version }}'
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalModelStudio-${{ steps.ver.outputs.version }}-win-x64
+          path: |
+            artifacts/release/LocalModelStudio-${{ steps.ver.outputs.version }}-win-x64.zip
+            artifacts/release/release-manifest.json
+
+      - name: Generate Release Notes and Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ steps.ver.outputs.version }}'
+          $tag = '${{ steps.ver.outputs.tag }}'
+          $manifest = Get-Content -LiteralPath 'artifacts\release\release-manifest.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $zipPath = "artifacts\release\$($manifest.package)"
+          $manifestPath = 'artifacts\release\release-manifest.json'
+          $prevTag = (& git describe --tags --abbrev=0 --match 'v*' "$tag^" 2>$null)
+          $range = if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTag)) { "$($prevTag.Trim())..$tag" } else { $tag }
+          $commits = & git log $range --no-merges --pretty=format:'- %s (%h)' 2>$null
+          $commitBlock = if ($commits) { ($commits -join "`r`n") } else { "- Release $tag" }
+          $sizeFormatted = ([int64]$manifest.size).ToString('N0')
+          $notesFile = 'artifacts\release\ci-release-notes.md'
+          $notes = @"
+          ## LocalModel Studio $tag (Windows x64)
+
+          ### 变更摘要
+          $commitBlock
+
+          ---
+
+          ### 发行包说明
+          - **安装包**：``$($manifest.package)``（``$sizeFormatted`` 字节）
+          - **清单文件**：``release-manifest.json``
+          - **SHA-256**：``$($manifest.sha256)``
+
+          ---
+
+          ### 在线热更新与手动安装
+
+          **已安装用户（应用内热更新）：**
+          打开软件“4. 帮助与更新”页面，点击 **“检查软件更新” → “立即在线更新”**，即可自动下载、校验 SHA-256、备份旧版本并重启完成更新。
+
+          **首次安装（每用户安装，无需管理员权限）：**
+          ``````powershell
+          .\tools\release\install.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256)
+          ``````
+
+          **命令行覆盖更新：**
+          ``````powershell
+          .\tools\release\apply-update.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256) -InstallRoot "`$env:LOCALAPPDATA\Programs\LocalModelStudio"
+          ``````
+          "@
+          [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
+          & gh release view $tag 1>$null 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            & gh release upload $tag $zipPath $manifestPath --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
+            & gh release edit $tag --title "LocalModel Studio $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed.' }
+          } else {
+            & gh release create $tag $zipPath $manifestPath --title "LocalModel Studio $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
+          }

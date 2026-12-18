@@ -1,10 +1,9 @@
-.tools/dotnet/
-artifacts/
-downloads/
-managed/
-models/
-runtimes/
-state/
+/.tools/dotnet/
+/artifacts/
+/downloads/
+/managed/
+/models/
+/runtimes/
+/state/
 *.user
 *.log
-

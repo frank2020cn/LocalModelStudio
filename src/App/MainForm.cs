@@ -161,6 +161,7 @@ namespace LocalModelStudio.App
         private TextBox _serviceStatus, _deployEndpointBadge;
         private Button _startButton, _stopButton;
         private DeploymentProfile _activeProfile;
+        private ManualDeploymentParams _pendingManualParams;
         private bool _autoConfiguring;
         private bool _suppressAutoConfigure;
         private bool _explicitlyClearedDeployment;
@@ -176,7 +177,6 @@ namespace LocalModelStudio.App
         private TextBox _helpEngineStatus;
         private ProgressBar _updateDownloadProgress;
         private CheckBox _autoCheckUpdatesCheck;
-        private Button _checkUpdateButton;
         private Button _applyOnlineUpdateButton;
         private Button _headerUpdateButton;
         private string _latestAppReleaseUrl;
@@ -1540,8 +1540,6 @@ namespace LocalModelStudio.App
             var serviceButtons = new Control[]
             {
                 ActionButton("一键部署并启动", Color.FromArgb(2, 132, 199), new Func<Task>(AutoConfigureThenDeployAsync)),
-                ActionButton("仅创建配置", Color.FromArgb(37, 99, 235), new Func<Task>(CreateDeploymentAsync)),
-                ActionButton("加载实例", Color.FromArgb(75, 85, 99), new Action(LoadDeployment)),
                 _startButton,
                 _stopButton
             };
@@ -1556,6 +1554,7 @@ namespace LocalModelStudio.App
             {
                 ActionButton("性能/稳定性测试", Color.FromArgb(2, 132, 199), new Func<Task>(RunBenchmarkAsync)),
                 ActionButton("自动调优", Color.FromArgb(124, 58, 237), new Func<Task>(RunTuningAsync)),
+                ActionButton("手动配置参数", Color.FromArgb(75, 85, 99), new Func<Task>(OpenManualParametersAsync)),
                 ActionButton("导出诊断包", Color.FromArgb(75, 85, 99), new Action(ExportDiagnostics))
             };
 
@@ -1711,9 +1710,7 @@ namespace LocalModelStudio.App
                 BackColor = Surface,
                 Tag = S(6)
             };
-            _checkUpdateButton = ActionButton("检查软件更新", Accent, new Func<Task>(CheckSoftwareUpdateAsync));
             _applyOnlineUpdateButton = ActionButton("立即在线更新", Color.FromArgb(5, 150, 105), new Func<Task>(ApplyOnlineUpdateAsync));
-            updateActions.Controls.Add(_checkUpdateButton);
             updateActions.Controls.Add(_applyOnlineUpdateButton);
             updateActions.Controls.Add(ActionButton("打开发布下载页", Color.FromArgb(75, 85, 99), new Action(OpenProjectReleasesPage)));
             updateActions.Controls.Add(ActionButton("检查 llama.cpp 引擎更新", Color.FromArgb(2, 132, 199), new Func<Task>(CheckLlamaCppUpdateAsync)));
@@ -1749,7 +1746,7 @@ namespace LocalModelStudio.App
             };
 
             _helpUpdateStatus = SelectableText();
-            _helpUpdateStatus.Text = "当前版本 v" + AppVersion + "。支持启动自动检测与一键在线热更新（4 分片下载 + SHA-256 校验 + 自动备份替换重启）。";
+            _helpUpdateStatus.Text = "当前版本 v" + AppVersion + "。启动时自动检测新版本，点击“立即在线更新”即可完成在线下载、SHA-256 校验与热替换重启。";
             _helpUpdateStatus.ForeColor = TextPrimary;
             _helpUpdateStatus.Tag = S(6);
 
@@ -2077,7 +2074,6 @@ namespace LocalModelStudio.App
             PersistProjectGitHubUrl(url);
             _helpUpdateStatus.ForeColor = TextMuted;
             _helpUpdateStatus.Text = "正在向 GitHub 查询 " + slug + " 最新版本…";
-            if (_checkUpdateButton != null) _checkUpdateButton.Enabled = false;
             if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = false;
             try
             {
@@ -2104,7 +2100,6 @@ namespace LocalModelStudio.App
             }
             finally
             {
-                if (_checkUpdateButton != null) _checkUpdateButton.Enabled = true;
                 if (_applyOnlineUpdateButton != null && !_appUpdateInFlight) _applyOnlineUpdateButton.Enabled = true;
             }
             LayoutHelpPage();
@@ -2166,7 +2161,6 @@ namespace LocalModelStudio.App
             if (confirm != DialogResult.Yes) return;
 
             _appUpdateInFlight = true;
-            if (_checkUpdateButton != null) _checkUpdateButton.Enabled = false;
             if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = false;
             if (_headerUpdateButton != null) _headerUpdateButton.Enabled = false;
             if (_updateDownloadProgress != null)
@@ -2221,7 +2215,6 @@ namespace LocalModelStudio.App
                 _appUpdateInFlight = false;
                 if (!IsDisposed)
                 {
-                    if (_checkUpdateButton != null) _checkUpdateButton.Enabled = true;
                     if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = true;
                     if (_headerUpdateButton != null) _headerUpdateButton.Enabled = true;
                 }
@@ -3905,8 +3898,8 @@ namespace LocalModelStudio.App
                 foreach (var item in remote) if (!merged.Models.Exists(x => string.Equals(x.FileName, item.FileName, StringComparison.OrdinalIgnoreCase))) merged.Models.Add(item);
                 var recommendations = new ModelCatalogService().Recommend(merged, _lastSnapshot);
                 RenderModelRecommendations(recommendations);
-                _catalogStatus.Text = "已从 Hugging Face 搜索发现 " + remote.Count + " 个在线模型，结合首页硬件方案排序共显示 " + recommendations.Count + " 项。" + (discovery.Errors.Count > 0 ? "（" + discovery.Errors.Count + " 个条目已跳过）" : "");
                 await RefreshDownloadedStatesAsync();
+                _catalogStatus.Text = "已从 Hugging Face 搜索发现 " + remote.Count + " 个在线模型，结合首页硬件方案排序共显示 " + _modelRecommendations.Count + " 项。" + (discovery.Errors.Count > 0 ? "（" + discovery.Errors.Count + " 个条目已跳过）" : "");
             }
             catch (Exception ex)
             {
@@ -4621,6 +4614,7 @@ namespace LocalModelStudio.App
                 {
                     _explicitlyClearedDeployment = true;
                 _activeProfile = null;
+                _pendingManualParams = null;
                     if (_instanceId != null) _instanceId.Text = "";
                     if (_runtimePath != null) _runtimePath.Text = "";
                     if (_modelPath != null) _modelPath.Text = "";
@@ -5274,7 +5268,7 @@ namespace LocalModelStudio.App
         {
             if (!await ConfigureDeploymentAutomaticallyAsync()) return;
             var previous = _activeProfile;
-            await CreateDeploymentAsync();
+            await CreateDeploymentAsync(false);
             if (_activeProfile != null && !object.ReferenceEquals(previous, _activeProfile))
             {
                 UpdateServiceStatusText("部署配置已创建，正在启动本地服务…", TextPrimary);
@@ -5356,7 +5350,7 @@ namespace LocalModelStudio.App
                 if (dialog.ShowDialog(this) == DialogResult.OK) _templatePath.Text = dialog.FileName;
         }
 
-        private async Task CreateDeploymentAsync()
+        private async Task CreateDeploymentAsync(bool showCreatedDialog = true)
         {
             if (_lastSnapshot == null) { MessageBox.Show("请先完成环境检测。"); return; }
             try
@@ -5395,12 +5389,20 @@ namespace LocalModelStudio.App
                 };
                 UpdateServiceStatusText("正在导入运行时并创建硬链接…", TextPrimary);
                 _explicitlyClearedDeployment = false;
-                _activeProfile = await Task.Run(() => new DeploymentBuilder().Create(request, _lastSnapshot));
+                var created = await Task.Run(() => new DeploymentBuilder().Create(request, _lastSnapshot));
+                if (_pendingManualParams != null)
+                {
+                    _pendingManualParams.ApplyTo(created, created.RuntimeDirectory);
+                    new DeploymentBuilder().Save(created);
+                    _pendingManualParams = null;
+                }
+                _activeProfile = created;
                 UpdateServiceStatusText("已创建实例：" + _activeProfile.InstanceDirectory, Color.FromArgb(22, 128, 92));
                 UpdateEndpointBadge();
                 RenderRepairPlan();
                 await RefreshDownloadedStatesAsync();
-                MessageBox.Show("部署已创建。实例直接引用模型库中的 GGUF，没有复制、移动或创建模型副本。", "部署完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (showCreatedDialog)
+                    MessageBox.Show("部署已创建。实例直接引用模型库中的 GGUF，没有复制、移动或创建模型副本。", "部署完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "创建部署失败", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
@@ -5452,6 +5454,7 @@ namespace LocalModelStudio.App
                 if (_deployWebUiLanguage != null) _deployWebUiLanguage.SelectedIndex = 0;
                 _explicitlyClearedDeployment = true;
                 _activeProfile = null;
+                _pendingManualParams = null;
                 _lastServiceRunning = false;
                 _lastServiceLogText = "";
                 _clearedLogPath = "";
@@ -5551,21 +5554,77 @@ namespace LocalModelStudio.App
             RenderRepairPlan();
         }
 
-        private void LoadDeployment()
+        private async Task OpenManualParametersAsync()
         {
-            using (var dialog = new FolderBrowserDialog { Description = "选择包含 instance.json 的托管实例目录", SelectedPath = DeploymentPaths.Managed })
+            if (_activeProfile == null && !_explicitlyClearedDeployment)
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                try
+                EnsureActiveProfile();
+            }
+
+            var isEditingActive = _activeProfile != null;
+            Func<ManualDeploymentParams> defaultsFactory = () => ManualDeploymentParams.CreateRecommendedDefaults(
+                _lastSnapshot,
+                _activeProfile != null ? _activeProfile.RuntimeDirectory : (_runtimePath != null ? _runtimePath.Text.Trim() : ""),
+                _activeProfile != null ? _activeProfile.ModelPath : (_modelPath != null ? _modelPath.Text.Trim() : ""),
+                _deployMoe != null && _deployMoe.Checked,
+                _deployPort != null ? (int)_deployPort.Value : 8080,
+                _deployContext != null ? (int)_deployContext.Value : 8192,
+                _deployLan != null && _deployLan.Checked,
+                SelectedWebUiLanguage());
+
+            var initial = isEditingActive
+                ? ManualDeploymentParams.FromProfile(_activeProfile)
+                : (_pendingManualParams ?? defaultsFactory());
+
+            var targetDesc = isEditingActive
+                ? "正在微调当前实例参数：" + _activeProfile.DisplayName + "（保存后将直接写入 instance.json）。"
+                : "当前尚未创建实例：以下参数微调将暂存，并在点击“一键部署并启动”创建实例时自动应用。";
+
+            ManualDeploymentParams edited = null;
+            using (var dialog = new ManualParameterDialog(targetDesc, initial, defaultsFactory))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultParams == null) return;
+                edited = dialog.ResultParams;
+            }
+
+            _suppressAutoConfigure = true;
+            try
+            {
+                if (_deployPort != null) _deployPort.Value = edited.Port;
+                if (_deployContext != null) _deployContext.Value = edited.ContextSize;
+                if (_deployMoe != null) _deployMoe.Checked = edited.IsMoe;
+                if (_deployLan != null) _deployLan.Checked = edited.AllowLan;
+                if (_deployWebUiLanguage != null)
+                    _deployWebUiLanguage.SelectedIndex = string.Equals(edited.WebUiLanguage, "en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            }
+            finally { _suppressAutoConfigure = false; }
+
+            if (!isEditingActive)
+            {
+                _pendingManualParams = edited;
+                UpdateServiceStatusText("已暂存手动参数配置：" + edited.FormatPreviewFlags() + "（点击“一键部署并启动”生效）", Accent);
+                UpdateEndpointBadge();
+                return;
+            }
+
+            edited.ApplyTo(_activeProfile, _activeProfile.RuntimeDirectory);
+            new DeploymentBuilder().Save(_activeProfile);
+            UpdateEndpointBadge();
+            RenderRepairPlan();
+            UpdateServiceStatusText("已保存手动参数配置：" + edited.FormatPreviewFlags(), Color.FromArgb(22, 128, 92));
+
+            if (_managedService.IsRunning(_activeProfile))
+            {
+                var restart = MessageBox.Show(
+                    "新参数已保存到实例配置，需要重启当前服务才能生效。\r\n是否立即重启实例？",
+                    "重启以应用参数",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (restart == DialogResult.Yes)
                 {
-                    _explicitlyClearedDeployment = false;
-                    _clearedLogPath = "";
-                    _clearedLogByteOffset = 0;
-                    _activeProfile = new DeploymentBuilder().Load(dialog.SelectedPath);
-                    ApplyProfileFields(_activeProfile);
-                    var ignored = RefreshServiceStatusAsync();
+                    await StopServiceAsync();
+                    await StartServiceAsync();
                 }
-                catch (Exception ex) { MessageBox.Show(ex.Message, "加载失败", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
 
@@ -5917,7 +5976,7 @@ namespace LocalModelStudio.App
 
         private string ManagedBaseUrl()
         {
-            if (_activeProfile == null || !_activeProfile.AllowLan) return "http://127.0.0.1:" + (_activeProfile == null ? 8080 : _activeProfile.Port);
+            if (_activeProfile == null || !_activeProfile.AllowLan) return "http://127.0.0.1:" + (_activeProfile == null ? (_deployPort != null ? (int)_deployPort.Value : 8080) : _activeProfile.Port);
             try
             {
                 foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())

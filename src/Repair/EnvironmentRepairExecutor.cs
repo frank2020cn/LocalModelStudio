@@ -13,10 +13,15 @@ namespace LocalModelStudio.Repair
         {
             if (action.Id == "runtime-directory")
             {
-                var ok = Directory.Exists(DeploymentPaths.Runtimes) && Directory.Exists(DeploymentPaths.Models) && Directory.Exists(DeploymentPaths.Managed) && Directory.Exists(Path.Combine(DeploymentPaths.ProjectRoot, "artifacts"));
+                var hasExternalModels = !string.IsNullOrWhiteSpace(ModelStorageSettings.LoadRawWithoutFallback()) && Directory.Exists(ModelStorageSettings.LoadRawWithoutFallback());
+                var hasExternalRuntimes = environment != null && environment.DiscoveredRuntimes.Count > 0;
+                var runtimeReady = Directory.Exists(DeploymentPaths.Runtimes) || hasExternalRuntimes;
+                var modelReady = Directory.Exists(DeploymentPaths.Models) || hasExternalModels || (environment != null && environment.DiscoveredModelDirectories.Count > 0);
+                var managedReady = Directory.Exists(DeploymentPaths.Managed);
+                var ok = runtimeReady && managedReady && modelReady;
                 var detail = ok
-                    ? "项目根目录：" + DeploymentPaths.ProjectRoot + "；运行时：" + DeploymentPaths.Runtimes + "；模型：" + DeploymentPaths.Models + "；实例：" + DeploymentPaths.Managed
-                    : "项目根目录 " + DeploymentPaths.ProjectRoot + " 下缺少 runtimes、models、managed 或 artifacts 目录。";
+                    ? "运行时：" + (Directory.Exists(DeploymentPaths.Runtimes) ? DeploymentPaths.Runtimes : environment.DiscoveredRuntimes[0]) + "；实例：" + DeploymentPaths.Managed
+                    : "部分工作目录尚未创建（运行时/模型/实例），点击“修复”或使用一键部署时将自动初始化。";
                 return State(ok ? "正常" : "需修复", ok, !ok, detail);
             }
             if (action.Id == "vc-runtime") { var ok = HasVcRuntime(); return State(ok ? "正常" : "待验证", ok, false, ok ? "检测到 VC++ x64 Runtime。" : "仅在 llama.cpp 报告缺少运行库时安装，需使用微软官方安装包。"); }

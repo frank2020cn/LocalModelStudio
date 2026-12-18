@@ -26,12 +26,16 @@ namespace LocalModelStudio.Domain
         public double FreeDiskGiB { get; set; }
         public string ProjectDrive { get; set; }
         public Dictionary<string, string> Tools { get; private set; }
+        public List<string> DiscoveredRuntimes { get; private set; }
+        public List<string> DiscoveredModelDirectories { get; private set; }
         public List<string> Warnings { get; private set; }
 
         public EnvironmentSnapshot()
         {
             DisplayAdapters = new List<string>();
             Tools = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            DiscoveredRuntimes = new List<string>();
+            DiscoveredModelDirectories = new List<string>();
             Warnings = new List<string>();
         }
     }

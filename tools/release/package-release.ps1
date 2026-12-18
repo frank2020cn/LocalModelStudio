@@ -10,8 +10,7 @@ $zip = Join-Path $output ("LocalModelStudio-$Version-win-x64.zip")
 try {
     New-Item -ItemType Directory -Path (Join-Path $stage 'artifacts') -Force | Out-Null
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'artifacts\LocalModelStudio.exe')
-    foreach ($name in @('assets','catalogs','docs','templates')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $stage $name) -Recurse }
-    Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $stage
+    foreach ($name in @('assets','catalogs','templates')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $stage $name) -Recurse }
     New-Item -ItemType Directory -Path (Join-Path $stage 'tools\release') -Force | Out-Null
     foreach ($name in @('install.ps1','apply-update.ps1','rollback.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage 'tools\release') }
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

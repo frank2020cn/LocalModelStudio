@@ -23,7 +23,21 @@ namespace LocalModelStudio.Hardware
             ReadComputeEcosystems(result);
             ReadDisk(result);
             ReadTools(result);
+            ReadDiscoveredHostPaths(result);
             return result;
+        }
+
+        private static void ReadDiscoveredHostPaths(EnvironmentSnapshot result)
+        {
+            try
+            {
+                System.Collections.Generic.List<string> runtimes;
+                System.Collections.Generic.List<string> models;
+                HostPathScanner.DiscoverHostPaths(null, out runtimes, out models);
+                result.DiscoveredRuntimes.AddRange(runtimes);
+                result.DiscoveredModelDirectories.AddRange(models);
+            }
+            catch { }
         }
 
         private static void ReadDisplayAdapter(EnvironmentSnapshot result)

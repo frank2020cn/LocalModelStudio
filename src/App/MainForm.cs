@@ -30,7 +30,7 @@ namespace LocalModelStudio.App
 {
     internal sealed class MainForm : Form
     {
-        private const string AppVersion = "0.16.2";
+        private const string AppVersion = "0.16.6";
         private const string DefaultProjectGitHubUrl = "https://github.com/frank2020cn/LocalModelStudio";
         private const string OfficialEngineGitHubUrl = "https://github.com/ggml-org/llama.cpp";
         private const string HuggingFaceHomeUrl = "https://huggingface.co/";
@@ -50,6 +50,7 @@ namespace LocalModelStudio.App
 
         private float _dpiScale = 1.0f;
         private bool _updatingLayout;
+        private bool _layingOutEnv;
         private int _activeNavIndex;
         private readonly System.Windows.Forms.Timer _resizeDebounceTimer = new System.Windows.Forms.Timer();
         private readonly int[] _lastPageLayoutW = new int[4];
@@ -92,7 +93,7 @@ namespace LocalModelStudio.App
         private Button _envRescanButton;
         private Panel _envTableHeader;
         private SelectableLabel _envColHdr0, _envColHdr1, _envColHdr2, _envColHdr3;
-        private Panel _envTableContainer;
+        private TableLayoutPanel _envTableContainer;
         private Panel _envRowsHost;
         private readonly List<EnvironmentRowView> _envRows = new List<EnvironmentRowView>();
         private readonly TextBox _recommendation = new TextBox();
@@ -162,6 +163,7 @@ namespace LocalModelStudio.App
         private bool _autoConfiguring;
         private bool _suppressAutoConfigure;
         private bool _explicitlyClearedDeployment;
+        private bool _explicitlyClearedModelLibrary;
         private bool _serviceRefreshInFlight;
         private bool _toolInstallInFlight;
         private Panel _helpScrollHost;
@@ -179,6 +181,9 @@ namespace LocalModelStudio.App
         private FeasibilityResult _lastFeasibility;
         private string _lastServiceStatusText = "";
         private string _lastServiceLogText = "";
+        private string _clearedLogPath = "";
+        private long _clearedLogByteOffset;
+        private Button _clearServiceLogButton;
 
         private class SelectableTextBox : TextBox
         {
@@ -725,13 +730,9 @@ namespace LocalModelStudio.App
         private Panel BuildEnvironmentPage()
         {
             var page = new Panel { BackColor = Canvas, Padding = SPad(20, 16, 20, 18) };
-            _envScrollHost = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Canvas };
             _envStack = new TableLayoutPanel
             {
-                Location = new Point(0, 0),
-                Width = S(900),
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
                 BackColor = Canvas,
@@ -739,7 +740,7 @@ namespace LocalModelStudio.App
             };
             _envStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             _envStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            _envStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _envStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             _envStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             _kpiGrid = new TableLayoutPanel
@@ -750,7 +751,7 @@ namespace LocalModelStudio.App
                 ColumnCount = 4,
                 RowCount = 1,
                 BackColor = Canvas,
-                Margin = new Padding(0)
+                Margin = SPad(0, 0, 0, 8)
             };
             for (var i = 0; i < 4; i++) _kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
 
@@ -776,18 +777,22 @@ namespace LocalModelStudio.App
             envTableActions.Controls.Add(_envRescanButton);
             envTableActions.Controls.Add(envRepairAllBtn);
 
+            // 固定“软硬件与运行环境检测明细”卡片标题栏与表头（滚动条从数据行开始）
             _envTableCard = CreateSectionCard(
                 "软硬件与运行环境检测明细",
-                "逐项检查系统、显卡、后端、工具链和磁盘；存在可处理问题时可直接点击右侧“修复”。",
+                "逐项检查系统、显卡、后端、工具链和全盘模型/运行时；存在可处理问题时可直接点击右侧“修复”。",
                 envTableActions,
                 out tableCardBody,
-                true);
+                false);
+            _envTableCard.Dock = DockStyle.Fill;
+            _envTableCard.Margin = SPad(0, 0, 0, 10);
 
             _envTableHeader = new Panel
             {
-                Dock = DockStyle.Top,
+                Dock = DockStyle.Fill,
                 Height = S(38),
-                BackColor = SurfaceMuted
+                BackColor = SurfaceMuted,
+                Margin = new Padding(0)
             };
             _envTableHeader.Paint += (s, e) =>
             {
@@ -803,30 +808,43 @@ namespace LocalModelStudio.App
             _envTableHeader.Controls.Add(_envColHdr2);
             _envTableHeader.Controls.Add(_envColHdr3);
 
+            _envScrollHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = Surface,
+                Margin = new Padding(0)
+            };
             _envRowsHost = new Panel
             {
-                Dock = DockStyle.Top,
+                Location = new Point(0, 0),
+                Width = S(600),
                 Height = S(200),
                 BackColor = Surface
             };
+            _envScrollHost.Controls.Add(_envRowsHost);
+            _envScrollHost.Resize += (s, e) => LayoutEnvironmentPage();
+            _envScrollHost.Scroll += (s, e) => { if (_envScrollHost.IsHandleCreated) _envScrollHost.Invalidate(true); };
 
-            _envTableContainer = new Panel
+            _envTableContainer = new TableLayoutPanel
             {
-                Dock = DockStyle.Top,
-                Height = S(238),
-                BackColor = Surface
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = Surface,
+                Margin = new Padding(0)
             };
-            _envTableContainer.Controls.Add(_envRowsHost);
-            _envTableContainer.Controls.Add(_envTableHeader);
-
+            _envTableContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _envTableContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, S(38)));
+            _envTableContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _envTableContainer.Controls.Add(_envTableHeader, 0, 0);
+            _envTableContainer.Controls.Add(_envScrollHost, 0, 1);
             tableCardBody.Controls.Add(_envTableContainer);
-            _envTableCard.Dock = DockStyle.Top;
-            _envTableCard.Margin = SPad(0, 4, 0, 12);
 
             Panel recCardBody;
             _envRecCard = CreateSectionCard(
                 "硬件评估结论与配置建议",
-                "汇总本机适合的模型参数量、量化等级、Context 起点、安全上限及需关注事项。",
+                null,
                 ActionButton("前往模型与下载 →", Accent, new Action(() => SwitchPage(1))),
                 out recCardBody,
                 true);
@@ -834,25 +852,22 @@ namespace LocalModelStudio.App
             _recommendation.Dock = DockStyle.Top;
             _recommendation.Multiline = true;
             _recommendation.ReadOnly = true;
-            _recommendation.ScrollBars = ScrollBars.None;
+            _recommendation.ScrollBars = ScrollBars.Vertical;
             _recommendation.BackColor = SurfaceMuted;
             _recommendation.BorderStyle = BorderStyle.FixedSingle;
             _recommendation.Font = new Font("Microsoft YaHei UI", 9F);
             _recommendation.ForeColor = TextPrimary;
-            ConfigureAutoWrapTextBox(_recommendation);
+            _recommendation.Height = S(84);
             recCardBody.Controls.Add(_recommendation);
             _envRecCard.Dock = DockStyle.Top;
             _envRecCard.Margin = new Padding(0);
 
-            _kpiGrid.Margin = SPad(0, 0, 0, 4);
             _envStack.Controls.Add(_kpiGrid, 0, 0);
             _envStack.Controls.Add(_envTableCard, 0, 1);
             _envStack.Controls.Add(_envRecCard, 0, 2);
+            _envStack.SizeChanged += (s, e) => LayoutEnvironmentPage();
 
-            _envScrollHost.Controls.Add(_envStack);
-            _envScrollHost.Resize += (s, e) => LayoutEnvironmentPage();
-            _envScrollHost.Scroll += (s, e) => { if (_envScrollHost.IsHandleCreated) _envScrollHost.Invalidate(true); };
-            page.Controls.Add(_envScrollHost);
+            page.Controls.Add(_envStack);
             return page;
         }
 
@@ -1123,7 +1138,7 @@ namespace LocalModelStudio.App
             filterBoxHost.Click += (s, e) => { _modelTypeFilter.Focus(); _modelTypeFilter.DroppedDown = true; };
             filterBoxHost.Controls.Add(_modelTypeFilter);
 
-            var refreshLocalBtn = ActionButton("刷新模型目录", Color.FromArgb(75, 85, 99), new Func<Task>(RefreshDownloadedStatesAsync));
+            var refreshLocalBtn = ActionButton("刷新模型目录", Color.FromArgb(75, 85, 99), new Func<Task>(RefreshOrDiscoverModelsAsync));
             refreshLocalBtn.Anchor = AnchorStyles.Left;
             refreshLocalBtn.Margin = SPad(0, 2, 0, 2);
 
@@ -1559,16 +1574,26 @@ namespace LocalModelStudio.App
             var logHeader = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = S(32),
+                Height = S(36),
                 BackColor = Surface
             };
             var logTitle = FieldLabel("运行状态与服务日志");
             logTitle.Font = new Font(Font.FontFamily, 10.5F, FontStyle.Bold);
             logTitle.ForeColor = TextPrimary;
-            logTitle.Location = new Point(0, S(2));
+            logTitle.Location = new Point(0, S(4));
+            _clearServiceLogButton = ActionButton("一键清除日志", Color.FromArgb(75, 85, 99), new Func<Task>(ClearServiceLogAsync));
+            _clearServiceLogButton.Height = S(26);
+            _clearServiceLogButton.Margin = new Padding(0);
             logHeader.Controls.Add(logTitle);
+            logHeader.Controls.Add(_clearServiceLogButton);
             logHeader.Controls.Add(_deployEndpointBadge);
-            logHeader.Resize += (s, e) => { _deployEndpointBadge.Left = Math.Max(0, logHeader.ClientSize.Width - _deployEndpointBadge.Width); _deployEndpointBadge.Top = S(2); };
+            logHeader.Resize += (s, e) =>
+            {
+                _deployEndpointBadge.Left = Math.Max(0, logHeader.ClientSize.Width - _deployEndpointBadge.Width);
+                _deployEndpointBadge.Top = S(4);
+                _clearServiceLogButton.Left = Math.Max(logTitle.Right + S(12), _deployEndpointBadge.Left - _clearServiceLogButton.Width - S(8));
+                _clearServiceLogButton.Top = S(3);
+            };
 
             var statusWrap = new Panel
             {
@@ -2272,54 +2297,84 @@ namespace LocalModelStudio.App
 
         private void LayoutEnvironmentPage()
         {
-            if (_envScrollHost == null || _envStack == null || !_envScrollHost.IsHandleCreated) return;
-            var availableW = Math.Max(S(460), _envScrollHost.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(8));
-            if (_envScrollHost.VerticalScroll.Visible)
-                availableW = Math.Max(S(460), _envScrollHost.ClientSize.Width - S(8));
-            _envStack.MinimumSize = new Size(availableW, 0);
-            _envStack.MaximumSize = new Size(availableW, int.MaxValue);
-            _envStack.Width = availableW;
-
-            // Responsive KPI grid: 4 columns on wide screens, 2x2 on narrower screens
-            if (_kpiGrid != null)
+            if (_layingOutEnv || _envScrollHost == null || _envStack == null || !_envStack.IsHandleCreated) return;
+            _layingOutEnv = true;
+            try
             {
-                var twoByTwo = availableW < S(780);
-                var targetCols = twoByTwo ? 2 : 4;
-                if (_kpiGrid.ColumnCount != targetCols)
+                var page = _envStack.Parent as Panel;
+                var pageW = page != null && page.ClientSize.Width > 0 ? Math.Max(S(460), page.ClientSize.Width - page.Padding.Horizontal) : Math.Max(S(460), _envStack.ClientSize.Width);
+                var pageH = page != null && page.ClientSize.Height > 0 ? Math.Max(S(320), page.ClientSize.Height - page.Padding.Vertical) : Math.Max(S(320), _envStack.ClientSize.Height);
+
+                // Responsive KPI grid: 4 columns on wide screens, 2x2 on narrower screens
+                if (_kpiGrid != null)
                 {
-                    _kpiGrid.SuspendLayout();
-                    var cards = new List<Control>();
-                    foreach (Control c in _kpiGrid.Controls) cards.Add(c);
-                    _kpiGrid.Controls.Clear();
-                    _kpiGrid.ColumnStyles.Clear();
-                    _kpiGrid.RowStyles.Clear();
-                    _kpiGrid.ColumnCount = targetCols;
-                    _kpiGrid.RowCount = twoByTwo ? 2 : 1;
-                    for (var c = 0; c < targetCols; c++) _kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / targetCols));
-                    for (var r = 0; r < _kpiGrid.RowCount; r++) _kpiGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                    for (var i = 0; i < cards.Count; i++)
+                    var twoByTwo = pageW < S(780);
+                    var targetCols = twoByTwo ? 2 : 4;
+                    if (_kpiGrid.ColumnCount != targetCols)
                     {
-                        _kpiGrid.Controls.Add(cards[i], i % targetCols, i / targetCols);
+                        _kpiGrid.SuspendLayout();
+                        var cards = new List<Control>();
+                        foreach (Control c in _kpiGrid.Controls) cards.Add(c);
+                        _kpiGrid.Controls.Clear();
+                        _kpiGrid.ColumnStyles.Clear();
+                        _kpiGrid.RowStyles.Clear();
+                        _kpiGrid.ColumnCount = targetCols;
+                        _kpiGrid.RowCount = twoByTwo ? 2 : 1;
+                        for (var c = 0; c < targetCols; c++) _kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / targetCols));
+                        for (var r = 0; r < _kpiGrid.RowCount; r++) _kpiGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                        for (var i = 0; i < cards.Count; i++)
+                        {
+                            _kpiGrid.Controls.Add(cards[i], i % targetCols, i / targetCols);
+                        }
+                        _kpiGrid.ResumeLayout();
                     }
-                    _kpiGrid.ResumeLayout();
                 }
-            }
 
-            // Size native environment rows & recommendation card cleanly to full content height so Page 1 uses a single outer scrollbar
-            var tableInnerW = Math.Max(S(520), availableW - S(32));
-            LayoutEnvironmentRows(tableInnerW);
-            if (_recommendation != null && _recommendation.IsHandleCreated)
-            {
-                var recInnerW = Math.Max(S(240), availableW - S(36));
-                _recommendation.Width = recInnerW;
-                AutoFitTextBox(_recommendation);
-                var recMin = Math.Max(_recommendation.Height + S(10), S(160));
-                if (_recommendation.Height < recMin) _recommendation.Height = recMin;
-                if (_envRecCard != null) _envRecCard.PerformLayout();
+                if (_recommendation != null && _recommendation.IsHandleCreated)
+                {
+                    var recInnerW = Math.Max(S(240), pageW - S(36));
+                    _recommendation.Width = recInnerW;
+                    var maxRecH = Math.Max(S(68), Math.Min(S(80), pageH / 6));
+                    if (_recommendation.Height != maxRecH) _recommendation.Height = maxRecH;
+                    if (_envRecCard != null) _envRecCard.PerformLayout();
+                }
+
+                if (page != null)
+                {
+                    var kpiH = _kpiGrid != null ? _kpiGrid.GetPreferredSize(new Size(pageW, 0)).Height + _kpiGrid.Margin.Vertical : S(110);
+                    var recH = _envRecCard != null ? _envRecCard.GetPreferredSize(new Size(pageW, 0)).Height + _envRecCard.Margin.Vertical : S(120);
+                    var minTableH = S(220);
+                    var needOuterScroll = pageH < kpiH + recH + minTableH;
+                    if (needOuterScroll)
+                    {
+                        var desiredW = Math.Max(S(460), pageW - SystemInformation.VerticalScrollBarWidth - S(4));
+                        if (!page.AutoScroll) page.AutoScroll = true;
+                        if (_envStack.Dock != DockStyle.Top) _envStack.Dock = DockStyle.Top;
+                        var targetH = kpiH + recH + minTableH;
+                        if (_envStack.Width != desiredW || _envStack.Height != targetH)
+                            _envStack.Size = new Size(desiredW, targetH);
+                    }
+                    else
+                    {
+                        if (page.AutoScroll) page.AutoScroll = false;
+                        if (_envStack.Dock != DockStyle.Fill) _envStack.Dock = DockStyle.Fill;
+                    }
+                }
+
+                _envStack.PerformLayout();
+                var rowsW = Math.Max(S(460), _envScrollHost.ClientSize.Width > 0 ? _envScrollHost.ClientSize.Width : (pageW - S(34)));
+                LayoutEnvironmentRows(rowsW);
+                var updatedW = Math.Max(S(460), _envScrollHost.ClientSize.Width);
+                if (_envRowsHost != null && Math.Abs(updatedW - _envRowsHost.Width) > 2)
+                {
+                    LayoutEnvironmentRows(updatedW);
+                }
+                _envStack.Invalidate(true);
             }
-            _envStack.PerformLayout();
-            _envScrollHost.PerformLayout();
-            _envStack.Invalidate(true);
+            finally
+            {
+                _layingOutEnv = false;
+            }
         }
 
         private void LayoutModelsPage()
@@ -2372,12 +2427,12 @@ namespace LocalModelStudio.App
             var widths = new List<int>();
             if (hasCheck) widths.Add(S(72));
             var modelIdx = widths.Count;
-            widths.Add(S(190));
+            widths.Add(S(240));
             widths.Add(S(78));
             widths.Add(S(78));
             var pathIdx = widths.Count;
-            widths.Add(S(240));
-            widths.Add(S(116));
+            widths.Add(S(260));
+            widths.Add(S(96));
             if (hasAction) widths.Add(S(96));
 
             var totalBase = 0;
@@ -2386,9 +2441,10 @@ namespace LocalModelStudio.App
             if (viewport > totalBase)
             {
                 var extra = viewport - totalBase;
-                widths[modelIdx] += (int)(extra * 0.28);
-                widths[pathIdx] += extra - (int)(extra * 0.28);
+                widths[modelIdx] += (int)(extra * 0.38);
+                widths[pathIdx] += extra - (int)(extra * 0.38);
             }
+            grid.Columns[modelIdx].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             for (var i = 0; i < widths.Count && i < grid.Columns.Count; i++) grid.Columns[i].Width = widths[i];
         }
 
@@ -2528,6 +2584,19 @@ namespace LocalModelStudio.App
                 }
 
                 Render(snapshot, result, plan, inspected);
+                await ApplyDiscoveredHostPathsAsync(snapshot, result);
+                if (result.HardwarePlan.AccelerationTentative)
+                {
+                    var matchedRt = AutoDeploymentResolver.FindMatchingRuntimeDirectory(result.HardwarePlan, CollectKnownRuntimeHints(snapshot));
+                    if (!string.IsNullOrEmpty(matchedRt))
+                    {
+                        var fp = PlanProbeCache.BuildFingerprint(snapshot, result.HardwarePlan, matchedRt);
+                        if (PlanProbeCache.LoadMatching(fp) == null)
+                        {
+                            await RunUnifiedPlanProbeAsync(null, true);
+                        }
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -2562,6 +2631,10 @@ namespace LocalModelStudio.App
             AddEnvironmentRow("AMD 计算生态", s.AmdComputeDetail ?? "未检测到 AMD GPU（不适用）", string.IsNullOrEmpty(s.AmdComputeStatus) ? "不适用" : s.AmdComputeStatus, null);
             AddEnvironmentRow("Intel 计算生态", s.IntelComputeDetail ?? "未检测到 Intel GPU（不适用）", string.IsNullOrEmpty(s.IntelComputeStatus) ? "不适用" : s.IntelComputeStatus, null);
             AddUnifiedPlanEnvironmentRow(s, r, inspected);
+            var discoveredModelText = s.DiscoveredModelDirectories.Count > 0
+                ? string.Join("；", s.DiscoveredModelDirectories.GetRange(0, Math.Min(3, s.DiscoveredModelDirectories.Count)).ToArray())
+                : (Directory.Exists(DeploymentPaths.Models) ? DeploymentPaths.Models : "未检测到 GGUF 模型目录（可在“模型与下载”页手动指定或在线下载）");
+            AddEnvironmentRow("全盘模型目录", discoveredModelText, s.DiscoveredModelDirectories.Count > 0 ? "正常" : "待配置", null);
             AddEnvironmentRow("磁盘可用空间", s.ProjectDrive + "  " + s.FreeDiskGiB.ToString("0.0") + " GiB", s.FreeDiskGiB >= 40 ? "正常" : "不足", s.FreeDiskGiB >= 40 ? null : FindRepair("disk-space"));
 
             var isNvidiaPlatform = s.HasNvidiaGpu || !string.IsNullOrEmpty(s.GpuName);
@@ -2608,7 +2681,7 @@ namespace LocalModelStudio.App
             }
             if (_envRows.Count > 0) _envRows[_envRows.Count - 1].IsLast = true;
             _envRowsHost.ResumeLayout(true);
-            LayoutEnvironmentRows(Math.Max(S(520), (_envScrollHost != null ? _envScrollHost.ClientSize.Width : Width) - S(64)));
+            LayoutEnvironmentRows(Math.Max(S(460), (_envScrollHost != null && _envScrollHost.ClientSize.Width > 0) ? _envScrollHost.ClientSize.Width : Width - S(80)));
 
             // Update KPI cards & sidebar overview
             _kpiCpuValue.Text = s.RamGiB.ToString("0.0") + " GiB RAM";
@@ -2660,9 +2733,41 @@ namespace LocalModelStudio.App
             public bool HasPrimaryButton { get { return !string.IsNullOrEmpty(PrimaryLabel); } }
         }
 
+        private List<string> CollectKnownRuntimeHints(EnvironmentSnapshot s)
+        {
+            var hints = new List<string>();
+            if (s != null && s.DiscoveredRuntimes != null) hints.AddRange(s.DiscoveredRuntimes);
+            if (_activeProfile != null && !string.IsNullOrWhiteSpace(_activeProfile.RuntimeDirectory)) hints.Add(_activeProfile.RuntimeDirectory);
+            if (_runtimePath != null && !string.IsNullOrWhiteSpace(_runtimePath.Text)) hints.Add(_runtimePath.Text.Trim());
+            return hints;
+        }
+
+        private async Task ApplyDiscoveredHostPathsAsync(EnvironmentSnapshot snapshot, FeasibilityResult result)
+        {
+            if (snapshot == null || result == null) return;
+            var changedLibrary = false;
+            var currentLib = (_downloadPath.Text ?? "").Trim();
+            var hasValidCurrent = !string.IsNullOrWhiteSpace(currentLib) && DirectoryHasValidGguf(currentLib);
+            if (!_explicitlyClearedModelLibrary && !hasValidCurrent && snapshot.DiscoveredModelDirectories.Count > 0)
+            {
+                _downloadPath.Text = snapshot.DiscoveredModelDirectories[0];
+                ModelStorageSettings.Save(_downloadPath.Text);
+                changedLibrary = true;
+            }
+            if (_runtimePath != null && string.IsNullOrWhiteSpace(_runtimePath.Text))
+            {
+                var matchedRt = AutoDeploymentResolver.FindMatchingRuntimeDirectory(result.HardwarePlan, CollectKnownRuntimeHints(snapshot));
+                if (!string.IsNullOrEmpty(matchedRt)) _runtimePath.Text = matchedRt;
+            }
+            if (changedLibrary || (!_explicitlyClearedModelLibrary && snapshot.DiscoveredModelDirectories.Count > 0))
+            {
+                await RefreshDownloadedStatesAsync();
+            }
+        }
+
         private void AddUnifiedPlanEnvironmentRow(EnvironmentSnapshot s, FeasibilityResult r, List<KeyValuePair<RepairAction, RepairState>> inspected)
         {
-            var detail = r.HardwarePlan.BackendLabel + " / 官方 " + r.HardwarePlan.RuntimeBackend + " 运行时 / " + (r.HardwarePlan.GpuLayers < 0 ? "自动 GPU offload" : "CPU layers");
+            var basePlan = r.HardwarePlan.BackendLabel + " / 官方 " + r.HardwarePlan.RuntimeBackend + " 运行时 / " + (r.HardwarePlan.GpuLayers < 0 ? "自动 GPU offload" : "CPU layers");
             var dirHealthy = true;
             RepairAction dirAction = null;
             foreach (var pair in inspected)
@@ -2675,37 +2780,58 @@ namespace LocalModelStudio.App
                 }
             }
 
-            var runtimeDir = AutoDeploymentResolver.FindMatchingRuntimeDirectory(r.HardwarePlan);
+            var runtimeDir = AutoDeploymentResolver.FindMatchingRuntimeDirectory(r.HardwarePlan, CollectKnownRuntimeHints(s));
             var hasRuntime = !string.IsNullOrEmpty(runtimeDir);
+            var detail = hasRuntime
+                ? basePlan + "\r\n部署路径：" + runtimeDir
+                : basePlan + "\r\n预期部署路径：" + DeploymentPaths.Runtimes + "（全盘未检测到匹配运行时）";
             var runtimeKey = (runtimeDir ?? "") + "|" + r.HardwarePlan.Backend;
             var verifiedByProfile = _activeProfile != null && _activeProfile.BackendVerified && string.Equals(_activeProfile.Backend, r.HardwarePlan.Backend.ToString(), StringComparison.OrdinalIgnoreCase);
+            var fingerprint = hasRuntime ? PlanProbeCache.BuildFingerprint(s, r.HardwarePlan, runtimeDir) : "";
+            var cachedProbe = hasRuntime ? PlanProbeCache.LoadMatching(fingerprint) : null;
 
-            if (!dirHealthy && dirAction != null)
-            {
-                AddEnvironmentRow("统一推理方案", detail, "需修复", dirAction);
-                return;
-            }
             if (!hasRuntime)
             {
+                if (!dirHealthy && dirAction != null)
+                {
+                    AddEnvironmentRow("统一推理方案", detail, "需修复", dirAction);
+                    return;
+                }
                 AddEnvironmentRow("统一推理方案", detail, "需修复", new RepairAction
                 {
                     Id = "plan-runtime",
                     Title = "下载匹配官方 llama.cpp 运行时",
-                    Description = "未在 runtimes 目录找到匹配当前硬件方案的 llama.cpp 运行时。",
+                    Description = "未在全盘及 runtimes 目录找到匹配当前硬件方案的 llama.cpp 运行时。",
                     Risk = RepairRisk.Safe,
                     IsRequired = true
                 });
                 return;
             }
-            if (verifiedByProfile || string.Equals(_planProbePassedKey, runtimeKey, StringComparison.OrdinalIgnoreCase))
+            if (verifiedByProfile || string.Equals(_planProbePassedKey, runtimeKey, StringComparison.OrdinalIgnoreCase) || (cachedProbe != null && cachedProbe.Passed))
             {
+                _planProbePassedKey = runtimeKey;
                 AddEnvironmentRow("统一推理方案", detail, "正常", null);
                 return;
             }
             if (string.Equals(_planProbeFailedKey, runtimeKey, StringComparison.OrdinalIgnoreCase) && _planProbeFailedAction != null)
             {
-                var failDetail = string.IsNullOrWhiteSpace(_planProbeFailReason) ? detail : detail + "（实测失败：" + _planProbeFailReason + "）";
+                var failDetail = string.IsNullOrWhiteSpace(_planProbeFailReason) ? detail : detail + "\r\n实测失败：" + _planProbeFailReason;
                 AddEnvironmentRow("统一推理方案", failDetail, "需修复", _planProbeFailedAction);
+                return;
+            }
+            if (cachedProbe != null && !cachedProbe.Passed)
+            {
+                var actionId = string.IsNullOrWhiteSpace(cachedProbe.FailureActionId) ? "plan-runtime" : cachedProbe.FailureActionId;
+                var actionTitle = string.IsNullOrWhiteSpace(cachedProbe.FailureActionTitle) ? "修复统一推理方案" : cachedProbe.FailureActionTitle;
+                var cachedAction = new RepairAction
+                {
+                    Id = actionId,
+                    Title = actionTitle,
+                    Risk = string.Equals(actionId, "plan-runtime", StringComparison.OrdinalIgnoreCase) ? RepairRisk.Safe : RepairRisk.AdministratorRequired,
+                    IsRequired = true
+                };
+                var failDetail = string.IsNullOrWhiteSpace(cachedProbe.Summary) ? detail : detail + "\r\n实测失败：" + cachedProbe.Summary;
+                AddEnvironmentRow("统一推理方案", failDetail, "需修复", cachedAction);
                 return;
             }
             if (!r.HardwarePlan.AccelerationTentative)
@@ -2961,21 +3087,19 @@ namespace LocalModelStudio.App
                 row.ActionHost.Bounds = new Rectangle(col3X, btnTop, Math.Max(S(100), width - col3X), S(28));
                 y += rowH;
             }
+            _envRowsHost.Width = width;
             _envRowsHost.Height = Math.Max(S(60), y);
             _envRowsHost.ResumeLayout(true);
-            if (_envTableContainer != null && _envTableHeader != null)
-                _envTableContainer.Height = _envTableHeader.Height + _envRowsHost.Height;
-            if (_envTableCard != null) _envTableCard.PerformLayout();
             _envRowsHost.Invalidate(true);
         }
 
-        private async Task RunUnifiedPlanProbeAsync(EnvironmentRowView row)
+        private async Task RunUnifiedPlanProbeAsync(EnvironmentRowView row, bool silent = false)
         {
             if (_planProbeInFlight) return;
             if (_lastSnapshot == null || _lastFeasibility == null) { await ScanAsync(); return; }
 
             var plan = _lastFeasibility.HardwarePlan;
-            var runtimeDir = AutoDeploymentResolver.FindMatchingRuntimeDirectory(plan);
+            var runtimeDir = AutoDeploymentResolver.FindMatchingRuntimeDirectory(plan, CollectKnownRuntimeHints(_lastSnapshot));
             if (string.IsNullOrEmpty(runtimeDir))
             {
                 _planProbeFailedKey = "|" + plan.Backend;
@@ -2997,14 +3121,24 @@ namespace LocalModelStudio.App
                 var exePath = Path.Combine(runtimeDir, "llama-server.exe");
                 var probe = await Task.Run(() => ProbeRuntimeDevices(exePath, plan.Backend));
                 var runtimeKey = runtimeDir + "|" + plan.Backend;
+                var fingerprint = PlanProbeCache.BuildFingerprint(_lastSnapshot, plan, runtimeDir);
                 if (probe.Passed)
                 {
                     _planProbePassedKey = runtimeKey;
                     _planProbeFailedKey = null;
                     _planProbeFailReason = null;
                     _planProbeFailedAction = null;
+                    PlanProbeCache.Save(new PlanProbeCacheEntry
+                    {
+                        Fingerprint = fingerprint,
+                        Passed = true,
+                        Summary = probe.Summary
+                    });
                     UpdatePlanRowUi("正常", "", null, false);
-                    MessageBox.Show("统一推理方案实测通过！\r\n\r\n后端：" + plan.BackendLabel + "\r\n检测输出：" + probe.Summary, "实测通过", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (!silent)
+                    {
+                        MessageBox.Show("统一推理方案实测通过！\r\n\r\n后端：" + plan.BackendLabel + "\r\n检测输出：" + probe.Summary, "实测通过", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
                 }
                 else
                 {
@@ -3012,8 +3146,19 @@ namespace LocalModelStudio.App
                     _planProbeFailedKey = runtimeKey;
                     _planProbeFailReason = probe.Summary;
                     _planProbeFailedAction = probe.SuggestedRepair;
+                    PlanProbeCache.Save(new PlanProbeCacheEntry
+                    {
+                        Fingerprint = fingerprint,
+                        Passed = false,
+                        Summary = probe.Summary,
+                        FailureActionId = probe.SuggestedRepair != null ? probe.SuggestedRepair.Id : null,
+                        FailureActionTitle = probe.SuggestedRepair != null ? probe.SuggestedRepair.Title : null
+                    });
                     UpdatePlanRowUi("需修复", "修复", probe.SuggestedRepair, false);
-                    MessageBox.Show("统一推理方案实测未通过：\r\n" + probe.Summary + "\r\n\r\n请点击该行右侧“修复”按钮进行处理。", "实测未通过", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (!silent)
+                    {
+                        MessageBox.Show("统一推理方案实测未通过：\r\n" + probe.Summary + "\r\n\r\n请点击该行右侧“修复”按钮进行处理。", "实测未通过", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                 }
             }
             finally
@@ -3449,15 +3594,38 @@ namespace LocalModelStudio.App
             ApplyModelTypeFilter();
         }
 
+        private static bool IsCatalogPlaceholderOnly(ModelEntry model)
+        {
+            if (model == null) return true;
+            if (model.IsDownloadEnabled || model.RequiresAuthentication) return false;
+            if (model.DownloadUrls == null || model.DownloadUrls.Count == 0) return true;
+            var url = model.DownloadUrls[0] ?? "";
+            return url.StartsWith("catalog-placeholder://", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(model.SourceTier, "LocalAudited", StringComparison.OrdinalIgnoreCase);
+        }
+
         private void ApplyModelTypeFilter()
         {
             var selected = _modelTypeFilter.SelectedItem == null ? "全部" : _modelTypeFilter.SelectedItem.ToString();
             var key = selected == "指令/对齐" ? "Aligned" : selected == "推理" ? "Reasoning" : selected == "编程" ? "Coding" : selected == "中文优先" ? "Chinese" : selected;
+            var installedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_installedModelGrid != null)
+            {
+                foreach (DataGridViewRow r in _installedModelGrid.Rows)
+                {
+                    var p = r.Tag as DeploymentProfile;
+                    if (p != null && !string.IsNullOrWhiteSpace(p.ModelPath))
+                        installedFileNames.Add(Path.GetFileName(p.ModelPath));
+                }
+            }
             var candidates = new List<ModelRecommendation>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in _allModelRecommendations) { var identity = item.Model.FileName ?? item.Model.Id ?? item.Model.DisplayName; if (seen.Add(identity)) candidates.Add(item); }
             foreach (var item in _localModelRecommendations) { var identity = item.Model.FileName ?? item.Model.Id ?? item.Model.DisplayName; if (seen.Add(identity)) candidates.Add(item); }
-            candidates = candidates.FindAll(x => !_availableModelPaths.ContainsKey(ModelStateKey(x.Model)));
+            candidates = candidates.FindAll(x =>
+                !_availableModelPaths.ContainsKey(ModelStateKey(x.Model))
+                && (string.IsNullOrWhiteSpace(x.Model.FileName) || !installedFileNames.Contains(x.Model.FileName))
+                && !IsCatalogPlaceholderOnly(x.Model));
             _modelRecommendations = key == "全部" ? candidates : candidates.FindAll(x => x.Model.ModelTypes != null && x.Model.ModelTypes.Exists(t => string.Equals(t, key, StringComparison.OrdinalIgnoreCase)));
             _modelGrid.Rows.Clear();
             foreach (var item in _modelRecommendations)
@@ -3827,8 +3995,31 @@ namespace LocalModelStudio.App
 
         private async Task ClearDownloadDirectoryAsync()
         {
+            _explicitlyClearedModelLibrary = true;
             _downloadPath.Text = "";
             await ResetEmptyModelLibraryStateAsync("已清空模型库路径，当前“已下载未安装”列表已清空。");
+        }
+
+        private async Task RefreshOrDiscoverModelsAsync()
+        {
+            _explicitlyClearedModelLibrary = false;
+            var raw = _downloadPath.Text.Trim();
+            if (string.IsNullOrWhiteSpace(raw) || !DirectoryHasValidGguf(raw))
+            {
+                _downloadStatus.Text = "正在全盘搜索本地 GGUF 模型文件…";
+                var extraDirs = await Task.Run(() => LocalModelStudio.Hardware.HostPathScanner.DiscoverModelDirectories());
+                if (_lastSnapshot != null)
+                {
+                    _lastSnapshot.DiscoveredModelDirectories.Clear();
+                    _lastSnapshot.DiscoveredModelDirectories.AddRange(extraDirs);
+                }
+                if (extraDirs.Count > 0 && (string.IsNullOrWhiteSpace(raw) || !DirectoryHasValidGguf(raw)))
+                {
+                    _downloadPath.Text = extraDirs[0];
+                    ModelStorageSettings.Save(extraDirs[0]);
+                }
+            }
+            await RefreshDownloadedStatesAsync();
         }
 
         private async Task ResetEmptyModelLibraryStateAsync(string statusMessage)
@@ -3865,9 +4056,11 @@ namespace LocalModelStudio.App
             var raw = _downloadPath.Text.Trim();
             if (string.IsNullOrWhiteSpace(raw))
             {
+                _explicitlyClearedModelLibrary = true;
                 await ResetEmptyModelLibraryStateAsync("已清空模型库路径，当前“已下载未安装”列表已清空。");
                 return;
             }
+            _explicitlyClearedModelLibrary = false;
             string directory;
             try { directory = Path.GetFullPath(raw); }
             catch (Exception ex) { _downloadStatus.Text = "模型库路径无效：" + ex.Message; return; }
@@ -3883,15 +4076,32 @@ namespace LocalModelStudio.App
 
         private async Task RefreshDownloadedStatesAsync()
         {
+            if (_explicitlyClearedModelLibrary && string.IsNullOrWhiteSpace(_downloadPath.Text.Trim()))
+            {
+                await ResetEmptyModelLibraryStateAsync("已清空模型库路径，当前“已下载未安装”列表已清空。");
+                return;
+            }
             var raw = _downloadPath.Text.Trim();
-            if (string.IsNullOrWhiteSpace(raw))
+            var discoveredExtraDirs = (_lastSnapshot != null && !_explicitlyClearedModelLibrary)
+                ? new List<string>(_lastSnapshot.DiscoveredModelDirectories)
+                : new List<string>();
+            if (string.IsNullOrWhiteSpace(raw) && discoveredExtraDirs.Count == 0)
             {
                 await ResetEmptyModelLibraryStateAsync("模型库路径为空，“已下载未安装”列表已清空。");
                 return;
             }
             var scanVersion = Interlocked.Increment(ref _modelScanVersion);
-            string directory;
-            try { directory = Path.GetFullPath(raw); } catch { _downloadStatus.Text = "模型目录无效"; return; }
+            var directory = "";
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try { directory = Path.GetFullPath(raw); } catch { _downloadStatus.Text = "模型目录无效"; return; }
+            }
+            else if (discoveredExtraDirs.Count > 0)
+            {
+                directory = discoveredExtraDirs[0];
+                _downloadPath.Text = directory;
+                ModelStorageSettings.Save(directory);
+            }
             _downloadStatus.Text = "正在检查已下载模型…";
 
             var catalogSnapshot = new List<ModelRecommendation>(_allModelRecommendations);
@@ -3901,7 +4111,13 @@ namespace LocalModelStudio.App
                 var availablePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var states = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var localRecommendations = new List<ModelRecommendation>();
-                var discoveredPaths = EnumerateGgufFilesSafe(directory);
+                var discoveredPaths = new List<string>();
+                if (!string.IsNullOrWhiteSpace(directory)) discoveredPaths.AddRange(EnumerateGgufFilesSafe(directory));
+                foreach (var extraDir in discoveredExtraDirs)
+                {
+                    if (!string.IsNullOrWhiteSpace(extraDir) && !string.Equals(extraDir, directory, StringComparison.OrdinalIgnoreCase))
+                        discoveredPaths.AddRange(EnumerateGgufFilesSafe(extraDir));
+                }
                 var allGgufPaths = new List<string>();
                 var seenFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var discoveredPath in discoveredPaths) if (seenFileNames.Add(Path.GetFileName(discoveredPath))) allGgufPaths.Add(discoveredPath);
@@ -3917,12 +4133,17 @@ namespace LocalModelStudio.App
                     if (string.IsNullOrWhiteSpace(path)) continue;
                     var file = new FileInfo(path);
                     var stateKey = ModelStateKey(model);
-                    if (model.SizeBytes > 0 && file.Length != model.SizeBytes) { importedPaths.Add(path); states[stateKey] = "文件不完整"; continue; }
-                    if (model.SizeBytes <= 0 || string.IsNullOrWhiteSpace(model.Sha256) || model.Sha256.Length != 64)
+                    var hasRealSha = IsRealSha256(model.Sha256);
+                    if (model.IsDownloadEnabled && model.SizeBytes > 0 && file.Length != model.SizeBytes) { importedPaths.Add(path); states[stateKey] = "文件不完整"; continue; }
+                    if (!hasRealSha || !model.IsDownloadEnabled)
                     {
                         importedPaths.Add(path);
                         states[stateKey] = "本地文件·未校验哈希";
-                        if (HasGgufHeader(path)) { availablePaths[stateKey] = path; imported.Add(new DownloadedModelOption { Model = model, Path = path, Label = model.DisplayName + "  [本地导入·未校验目录哈希]" }); }
+                        if (file.Length > 1024L * 1024L && HasGgufHeader(path))
+                        {
+                            availablePaths[stateKey] = path;
+                            imported.Add(new DownloadedModelOption { Model = model, Path = path, Label = model.DisplayName + "  [本地扫描]" });
+                        }
                         continue;
                     }
                     var cacheKey = path + "|" + file.Length + "|" + file.LastWriteTimeUtc.Ticks + "|" + model.Sha256;
@@ -3958,22 +4179,24 @@ namespace LocalModelStudio.App
                     if (scanVersion != _modelScanVersion) return null;
                     if (importedPaths.Contains(path) || !HasGgufHeader(path)) continue;
                     var file = new FileInfo(path);
+                    if (file.Length <= 1024L * 1024L) continue;
                     var name = Path.GetFileNameWithoutExtension(path);
                     var id = LocalModelId(path);
+                    var quant = InferQuantizationFromFileName(name);
                     var local = new ModelEntry
                     {
                         Id = id, DisplayName = name, Family = "Local GGUF", Publisher = "本地文件", SourceTier = "LocalImport",
-                        AuditStatus = "LocalFileHeaderVerified", CompatibilityNotes = "手动目录导入；仅验证 GGUF 文件头，未依据在线目录校验 SHA-256。",
-                        Format = "GGUF", Quantization = "未知", FileName = file.Name, SizeBytes = file.Length,
+                        AuditStatus = "LocalFileHeaderVerified", CompatibilityNotes = "本地 GGUF；仅验证 GGUF 文件头，未依据在线目录校验 SHA-256。",
+                        Format = "GGUF", Quantization = quant, FileName = file.Name, SizeBytes = file.Length,
                         IsMoe = name.IndexOf("A3B", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("MoE", StringComparison.OrdinalIgnoreCase) >= 0,
                         IsDownloadEnabled = false
                     };
                     var localRecommendation = new ModelRecommendation { Model = local, Score = 70 };
-                    localRecommendation.Reasons.Add("在所选模型目录或其子目录中发现本地 GGUF。");
+                    localRecommendation.Reasons.Add("全盘扫描或本地目录中发现的有效 GGUF 模型文件。");
                     localRecommendations.Add(localRecommendation);
                     availablePaths[ModelStateKey(local)] = path;
                     states[ModelStateKey(local)] = "已下载·本地导入";
-                    imported.Add(new DownloadedModelOption { Model = local, Path = path, Label = name + "  [本地导入·未校验目录哈希]" });
+                    imported.Add(new DownloadedModelOption { Model = local, Path = path, Label = name + "  [本地扫描·" + quant + "]" });
                 }
 
                 var managedProfiles = LoadManagedProfilesSafe();
@@ -4706,25 +4929,70 @@ namespace LocalModelStudio.App
             try { using (var stream = File.OpenRead(path)) { var bytes = new byte[4]; return stream.Read(bytes, 0, 4) == 4 && bytes[0] == (byte)'G' && bytes[1] == (byte)'G' && bytes[2] == (byte)'U' && bytes[3] == (byte)'F'; } } catch { return false; }
         }
 
-        private static string LocalModelId(string name)
+        private static string LocalModelId(string pathOrName)
         {
-            var value = new StringBuilder("local-");
-            foreach (var c in name.ToLowerInvariant()) value.Append(char.IsLetterOrDigit(c) ? c : '-');
-            return value.ToString().Trim('-');
+            var rawName = string.IsNullOrWhiteSpace(pathOrName) ? "model" : Path.GetFileNameWithoutExtension(pathOrName);
+            var slug = AsciiPathHelper.ToAsciiSlug(rawName, "local-model");
+            return "local-" + slug;
         }
 
         private static string ModelStateKey(ModelEntry model) { return string.IsNullOrWhiteSpace(model.Id) ? (model.FileName ?? "") : model.Id; }
 
+        private static bool IsRealSha256(string sha)
+        {
+            if (string.IsNullOrWhiteSpace(sha) || sha.Length != 64) return false;
+            var allZero = true;
+            for (var i = 0; i < sha.Length; i++)
+            {
+                var c = sha[i];
+                var hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+                if (c != '0') allZero = false;
+            }
+            return !allZero;
+        }
+
+        private static string InferQuantizationFromFileName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "GGUF";
+            var upper = name.ToUpperInvariant();
+            foreach (var q in new[] { "IQ4_NL", "IQ4_XS", "IQ3_XS", "IQ3_M", "IQ3_S", "IQ2_XXS", "IQ2_XS", "IQ2_M", "Q4_K_M", "Q4_K_P", "Q4_K_S", "Q5_K_M", "Q5_K_L", "Q5_K_S", "Q6_K", "Q8_0", "Q3_K_L", "Q3_K_M", "Q2_K", "BF16", "F16" })
+            {
+                if (upper.IndexOf(q, StringComparison.Ordinal) >= 0) return q;
+            }
+            return "GGUF";
+        }
+
+        private static bool DirectoryHasValidGguf(string root)
+        {
+            foreach (var file in EnumerateGgufFilesSafe(root))
+            {
+                try
+                {
+                    if (new FileInfo(file).Length > 1024L * 1024L && HasGgufHeader(file)) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
         private static List<string> EnumerateGgufFilesSafe(string root)
         {
             var files = new List<string>();
-            if (!Directory.Exists(root)) return files;
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return files;
             var pending = new Stack<string>();
             pending.Push(root);
             while (pending.Count > 0 && files.Count < 10000)
             {
                 var current = pending.Pop();
-                try { foreach (var file in Directory.GetFiles(current, "*.gguf", SearchOption.TopDirectoryOnly)) files.Add(file); } catch { }
+                try
+                {
+                    foreach (var file in Directory.GetFiles(current, "*.gguf", SearchOption.TopDirectoryOnly))
+                    {
+                        if (file.IndexOf(".part.", StringComparison.OrdinalIgnoreCase) < 0) files.Add(file);
+                    }
+                }
+                catch { }
                 try { foreach (var child in Directory.GetDirectories(current)) { try { if ((new DirectoryInfo(child).Attributes & FileAttributes.ReparsePoint) == 0) pending.Push(child); } catch { } } } catch { }
             }
             return files;
@@ -4871,10 +5139,19 @@ namespace LocalModelStudio.App
             if (_lastSnapshot == null) { MessageBox.Show("请先完成环境检测。"); return; }
             try
             {
-                var library = Path.GetFullPath(_downloadPath.Text.Trim());
                 var selectedModel = Path.GetFullPath(_modelPath.Text.Trim());
-                if (!IsPathWithin(selectedModel, library))
-                    throw new InvalidOperationException("GGUF 必须位于当前模型库路径中：\r\n" + library + "\r\n请先把“模型与下载”页的模型库路径切换到该文件所在目录。");
+                if (!File.Exists(selectedModel))
+                    throw new FileNotFoundException("指定的 GGUF 模型文件不存在。", selectedModel);
+                var rawLibrary = _downloadPath.Text.Trim();
+                if (string.IsNullOrWhiteSpace(rawLibrary) || !IsPathWithin(selectedModel, Path.GetFullPath(rawLibrary)))
+                {
+                    var parentDir = Path.GetDirectoryName(selectedModel);
+                    if (!string.IsNullOrWhiteSpace(parentDir))
+                    {
+                        _downloadPath.Text = parentDir;
+                        ModelStorageSettings.Save(parentDir);
+                    }
+                }
                 ModelEntry matched = null;
                 var catalogPath = Path.Combine(DeploymentPaths.ProjectRoot, "catalogs", "models.json");
                 var catalog = new ModelCatalogService().Load(catalogPath);
@@ -4955,6 +5232,8 @@ namespace LocalModelStudio.App
                 _activeProfile = null;
                 _lastServiceRunning = false;
                 _lastServiceLogText = "";
+                _clearedLogPath = "";
+                _clearedLogByteOffset = 0;
                 if (_serviceLog != null) _serviceLog.Clear();
                 UpdateServiceStatusText("已清空运行配置，请重新选择模型或填写路径参数。", TextMuted);
                 if (_sideServiceValue != null) _sideServiceValue.Text = "服务状态：尚未加载实例";
@@ -5058,6 +5337,8 @@ namespace LocalModelStudio.App
                 try
                 {
                     _explicitlyClearedDeployment = false;
+                    _clearedLogPath = "";
+                    _clearedLogByteOffset = 0;
                     _activeProfile = new DeploymentBuilder().Load(dialog.SelectedPath);
                     ApplyProfileFields(_activeProfile);
                     var ignored = RefreshServiceStatusAsync();
@@ -5131,10 +5412,12 @@ namespace LocalModelStudio.App
                     _activeProfile.WebUiLanguage = desiredWebLang;
                     new DeploymentBuilder().Save(_activeProfile);
                 }
+                _clearedLogPath = "";
+                _clearedLogByteOffset = 0;
                 var process = _managedService.Start(_activeProfile);
                 UpdateServiceStatusText("正在加载模型，PID " + process.Id + "…", Color.DarkOrange);
                 process.Dispose();
-                var healthy = await _managedService.WaitForHealthyAsync(_activeProfile, TimeSpan.FromMinutes(3));
+                var healthy = await _managedService.WaitForHealthyAsync(_activeProfile, TimeSpan.FromMinutes(5));
                 var text = healthy
                     ? "● 服务正常  http://127.0.0.1:" + _activeProfile.Port + (string.IsNullOrEmpty(_managedService.LastStartupAdjustment) ? "" : "  自适应：" + _managedService.LastStartupAdjustment)
                     : "● 加载失败，请查看日志";
@@ -5250,7 +5533,7 @@ namespace LocalModelStudio.App
                     try
                     {
                         var logPath = status.LogPath;
-                        var tail = await Task.Run(() => File.Exists(logPath) ? SharedLogReader.ReadTail(logPath, 120) : null);
+                        var tail = await Task.Run(() => ReadServiceLogTailSinceClear(logPath));
                         if (tail != null && object.ReferenceEquals(profile, _activeProfile) && !string.Equals(tail, _lastServiceLogText, StringComparison.Ordinal))
                         {
                             _lastServiceLogText = tail;
@@ -5265,6 +5548,94 @@ namespace LocalModelStudio.App
             }
             catch (Exception ex) { UpdateServiceStatusText("状态读取失败：" + ex.Message, Color.FromArgb(185, 28, 28)); }
             finally { _serviceRefreshInFlight = false; }
+        }
+
+        private string ReadServiceLogTailSinceClear(string logPath)
+        {
+            if (string.IsNullOrWhiteSpace(logPath) || !File.Exists(logPath)) return null;
+            if (!string.Equals(logPath, _clearedLogPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return SharedLogReader.ReadTail(logPath, 120);
+            }
+            var info = new FileInfo(logPath);
+            if (info.Length <= _clearedLogByteOffset) return "";
+            using (var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                stream.Seek(_clearedLogByteOffset, SeekOrigin.Begin);
+                using (var reader = new StreamReader(stream, Encoding.UTF8, true))
+                {
+                    var text = reader.ReadToEnd();
+                    var lines = text.Replace("\r\n", "\n").Split('\n');
+                    if (lines.Length <= 120) return text;
+                    var start = lines.Length - 120;
+                    return string.Join(Environment.NewLine, lines, start, 120);
+                }
+            }
+        }
+
+        private async Task ClearServiceLogAsync()
+        {
+            _lastServiceLogText = "";
+            if (_serviceLog != null) _serviceLog.Clear();
+
+            var profile = _activeProfile;
+            if (profile == null) return;
+
+            var status = await _managedService.GetStatusAsync(profile);
+            var activeLog = status != null ? status.LogPath : null;
+            if (!string.IsNullOrWhiteSpace(activeLog) && File.Exists(activeLog))
+            {
+                try
+                {
+                    _clearedLogPath = activeLog;
+                    _clearedLogByteOffset = new FileInfo(activeLog).Length;
+                }
+                catch
+                {
+                    _clearedLogPath = activeLog;
+                    _clearedLogByteOffset = 0;
+                }
+            }
+
+            // 安全删除不再使用的历史日志文件（跳过正在运行的进程占用文件）
+            var deletedCount = await Task.Run(() =>
+            {
+                var deleted = 0;
+                var dirs = new List<string>();
+                if (!string.IsNullOrWhiteSpace(profile.InstanceDirectory))
+                    dirs.Add(Path.Combine(profile.InstanceDirectory, "logs"));
+                if (!string.IsNullOrWhiteSpace(activeLog))
+                {
+                    var activeDir = Path.GetDirectoryName(activeLog);
+                    if (!string.IsNullOrWhiteSpace(activeDir) && !dirs.Contains(activeDir)) dirs.Add(activeDir);
+                }
+                foreach (var dir in dirs)
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (var file in Directory.GetFiles(dir, "*.log"))
+                    {
+                        if (!string.IsNullOrWhiteSpace(activeLog) && string.Equals(Path.GetFullPath(file), Path.GetFullPath(activeLog), StringComparison.OrdinalIgnoreCase) && status != null && status.IsRunning)
+                            continue;
+                        try
+                        {
+                            File.Delete(file);
+                            deleted++;
+                            if (!string.IsNullOrWhiteSpace(activeLog) && string.Equals(Path.GetFullPath(file), Path.GetFullPath(activeLog), StringComparison.OrdinalIgnoreCase))
+                            {
+                                _clearedLogPath = "";
+                                _clearedLogByteOffset = 0;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                return deleted;
+            });
+
+            if (deletedCount > 0 || !string.IsNullOrWhiteSpace(activeLog))
+            {
+                UpdateServiceStatusText("已清空日志显示" + (deletedCount > 0 ? "（并清理 " + deletedCount + " 个历史日志文件）" : "（后续新日志将继续实时输出）"), TextMuted);
+            }
         }
 
         private void UpdateServiceStatusText(string text, Color color)

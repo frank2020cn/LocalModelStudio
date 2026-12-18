@@ -15,16 +15,16 @@ if not exist "%OUT%" mkdir "%OUT%"
   "%ROOT%src\Domain\EnvironmentSnapshot.cs" ^
   "%ROOT%src\Domain\RepairPlan.cs" "%ROOT%src\Domain\ModelCatalog.cs" ^
   "%ROOT%src\Domain\Deployment.cs" ^
-  "%ROOT%src\Hardware\WindowsEnvironmentProbe.cs" ^
+  "%ROOT%src\Hardware\WindowsEnvironmentProbe.cs" "%ROOT%src\Hardware\HostPathScanner.cs" ^
   "%ROOT%src\Feasibility\FeasibilityEvaluator.cs" ^
-  "%ROOT%src\Feasibility\HardwarePlanner.cs" ^
+  "%ROOT%src\Feasibility\HardwarePlanner.cs" "%ROOT%src\Feasibility\PlanProbeCache.cs" ^
   "%ROOT%src\Repair\EnvironmentRepairPlanner.cs" ^
   "%ROOT%src\Repair\EnvironmentRepairExecutor.cs" ^
   "%ROOT%src\Catalog\ModelCatalogService.cs" ^
   "%ROOT%src\Catalog\HuggingFaceDiscoveryService.cs" ^
   "%ROOT%src\Downloads\HashVerifier.cs" "%ROOT%src\Downloads\ResumableDownloader.cs" "%ROOT%src\Downloads\OfficialRuntimeInstaller.cs" "%ROOT%src\Downloads\OfficialToolInstaller.cs" "%ROOT%src\Downloads\NvidiaDriverService.cs" ^
   "%ROOT%src\Deployment\DeploymentPaths.cs" "%ROOT%src\Deployment\ModelStorageSettings.cs" "%ROOT%src\Deployment\RuntimeImporter.cs" "%ROOT%src\Deployment\DeploymentBuilder.cs" "%ROOT%src\Deployment\ModelUninstaller.cs" ^
-  "%ROOT%src\Runtime\SharedLogReader.cs" "%ROOT%src\Runtime\ManagedLlamaService.cs" "%ROOT%src\Runtime\FirewallManager.cs" ^
+  "%ROOT%src\Runtime\SharedLogReader.cs" "%ROOT%src\Runtime\AsciiPathHelper.cs" "%ROOT%src\Runtime\ManagedLlamaService.cs" "%ROOT%src\Runtime\FirewallManager.cs" ^
   "%ROOT%src\Domain\Benchmark.cs" "%ROOT%src\Benchmarking\BenchmarkRunner.cs" "%ROOT%src\Benchmarking\BenchmarkReportWriter.cs" "%ROOT%src\Benchmarking\TuningRunner.cs" ^
   "%ROOT%src\Diagnostics\DiagnosticBundle.cs" ^
   "%ROOT%src\Validation\HardwareMatrixValidator.cs" ^

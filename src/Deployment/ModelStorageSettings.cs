@@ -9,6 +9,25 @@ namespace LocalModelStudio.Deployment
         private static readonly string SettingsDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocalModelStudio");
         private static readonly string SettingsPath = Path.Combine(SettingsDirectory, "model-library.txt");
 
+        public static bool IsExplicitlyConfigured()
+        {
+            return File.Exists(SettingsPath);
+        }
+
+        public static string LoadRawWithoutFallback()
+        {
+            try
+            {
+                if (File.Exists(SettingsPath))
+                {
+                    var value = File.ReadAllText(SettingsPath, Encoding.UTF8).Trim();
+                    return string.IsNullOrWhiteSpace(value) ? "" : Path.GetFullPath(value);
+                }
+            }
+            catch { }
+            return "";
+        }
+
         public static string Load()
         {
             try

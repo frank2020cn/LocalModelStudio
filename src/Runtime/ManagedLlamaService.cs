@@ -34,11 +34,13 @@ namespace LocalModelStudio.Runtime
                 throw new InvalidOperationException("发现使用同一运行时但不属于当前实例状态的 llama-server。为避免误停进程，请先人工确认。");
             }
             var logName = "server-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log";
-            var log = Path.Combine(profile.InstanceDirectory, "logs", logName);
-            Directory.CreateDirectory(Path.GetDirectoryName(log));
+            var preferredLog = Path.Combine(profile.InstanceDirectory, "logs", logName);
+            Directory.CreateDirectory(Path.GetDirectoryName(preferredLog));
+            var log = AsciiPathHelper.ResolveWritableLogPath(preferredLog, profile.InstanceId);
+            var workingDir = AsciiPathHelper.ResolveReadableDirectory(profile.RuntimeDirectory, "runtime");
             var processInfo = new ProcessStartInfo
             {
-                FileName = profile.ServerExecutable, WorkingDirectory = profile.RuntimeDirectory,
+                FileName = profile.ServerExecutable, WorkingDirectory = workingDir,
                 Arguments = BuildArguments(profile, log), UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
             };
             var process = Process.Start(processInfo);
@@ -238,19 +240,21 @@ namespace LocalModelStudio.Runtime
 
         internal static string BuildArguments(DeploymentProfile p, string log)
         {
-            var b = new StringBuilder(); Add(b, "-m", p.ModelPath); Add(b, "-c", p.ContextSize.ToString()); Add(b, "-np", "1");
+            var b = new StringBuilder();
+            var modelArg = AsciiPathHelper.ResolveReadableFile(p.ModelPath, "models");
+            Add(b, "-m", modelArg); Add(b, "-c", p.ContextSize.ToString()); Add(b, "-np", "1");
             Add(b, "-t", p.Threads.ToString()); Add(b, "-tb", p.BatchThreads.ToString()); Add(b, "-fa", p.FlashAttention ? "on" : "off");
             Add(b, "-ctk", string.IsNullOrWhiteSpace(p.CacheTypeK) ? "f16" : p.CacheTypeK); Add(b, "-ctv", string.IsNullOrWhiteSpace(p.CacheTypeV) ? "f16" : p.CacheTypeV); if (p.IsMoe) Add(b, "-ncmoe", p.CpuMoeLayers.ToString());
             var gpuLayers = p.GpuLayers.HasValue ? (p.GpuLayers.Value < 0 ? "all" : p.GpuLayers.Value.ToString()) : (File.Exists(Path.Combine(p.RuntimeDirectory, "ggml-cuda.dll")) || File.Exists(Path.Combine(p.RuntimeDirectory, "ggml-vulkan.dll")) ? "all" : "0");
             Add(b, "-ngl", gpuLayers); Add(b, "--cache-ram", p.PromptCacheMiB.ToString());
-            if (!string.IsNullOrWhiteSpace(p.TemplatePath)) Add(b, "--chat-template-file", p.TemplatePath);
+            if (!string.IsNullOrWhiteSpace(p.TemplatePath)) Add(b, "--chat-template-file", AsciiPathHelper.ResolveReadableFile(p.TemplatePath, "templates"));
             if (string.Equals(p.WebUiLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase))
             {
                 var webUiZh = DeploymentPaths.WebUiZh;
-                if (Directory.Exists(webUiZh) && File.Exists(Path.Combine(webUiZh, "index.html"))) Add(b, "--path", webUiZh);
+                if (Directory.Exists(webUiZh) && File.Exists(Path.Combine(webUiZh, "index.html"))) Add(b, "--path", AsciiPathHelper.ResolveReadableDirectory(webUiZh, "webui-zh"));
             }
             Add(b, "--host", p.AllowLan ? "0.0.0.0" : "127.0.0.1"); Add(b, "--port", p.Port.ToString());
-            Add(b, "--log-file", log); Add(b, "--log-colors", "off"); b.Append(" --metrics"); return b.ToString();
+            Add(b, "--log-file", AsciiPathHelper.ResolveWritableLogPath(log, p.InstanceId)); Add(b, "--log-colors", "off"); b.Append(" --metrics"); return b.ToString();
         }
 
         private static void Add(StringBuilder b, string key, string value)

@@ -31,10 +31,10 @@ try {
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     if (-not $InitialInstall -and (Test-Path -LiteralPath (Join-Path $root 'artifacts\LocalModelStudio.exe'))) {
         $backup = Join-Path $root ('backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)); New-Item -ItemType Directory -Path $backup -Force | Out-Null
-        foreach ($name in @('artifacts\LocalModelStudio.exe','README.md','assets','catalogs','docs','templates','tools\release')) { $source = Join-Path $root $name; if (Test-Path -LiteralPath $source) { Copy-ReleaseItem $source (Join-Path $backup $name) } }
+        foreach ($name in @('artifacts\LocalModelStudio.exe','assets','catalogs','templates','tools\release')) { $source = Join-Path $root $name; if (Test-Path -LiteralPath $source) { Copy-ReleaseItem $source (Join-Path $backup $name) } }
         Set-Content -LiteralPath (Join-Path $backup 'backup.complete') -Value 'ok' -Encoding ASCII
     }
-    foreach ($name in @('artifacts','README.md','assets','catalogs','docs','templates','tools')) { $source = Join-Path $stage $name; if (Test-Path -LiteralPath $source) { Copy-ReleaseItem $source (Join-Path $root $name) } }
+    foreach ($name in @('artifacts','assets','catalogs','templates','tools')) { $source = Join-Path $stage $name; if (Test-Path -LiteralPath $source) { Copy-ReleaseItem $source (Join-Path $root $name) } }
     Set-Content -LiteralPath (Join-Path $root 'install.complete') -Value $actual.ToLowerInvariant() -Encoding ASCII
     [pscustomobject]@{ Installed = $true; Root = $root; Backup = $backup; Sha256 = $actual.ToLowerInvariant() } | ConvertTo-Json
 } catch {

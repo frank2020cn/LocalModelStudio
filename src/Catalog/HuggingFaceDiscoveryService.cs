@@ -51,7 +51,7 @@ namespace LocalModelStudio.Catalog
 
             using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(18) })
             {
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("LocalModelStudio/0.14.4");
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("LocalModelStudio/0.16.6");
 
                 // 从 https://huggingface.co/ 实时检索趋势、高下载量及中文开源 GGUF 文本模型
                 var searchUrls = new[]

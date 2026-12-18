@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -244,6 +245,7 @@ namespace LocalModelStudio.Updates
                 try
                 {
                     var manifestJson = await DownloadStringAsync(result.ManifestDownloadUrl, token).ConfigureAwait(false);
+                    manifestJson = (manifestJson ?? "").TrimStart('\uFEFF').Trim();
                     var manifest = new JavaScriptSerializer().DeserializeObject(manifestJson) as Dictionary<string, object>;
                     if (manifest != null)
                     {
@@ -543,6 +545,7 @@ namespace LocalModelStudio.Updates
             };
             var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(timeoutSeconds) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd(AppInfo.UserAgent);
+            http.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
             return http;
         }
 

@@ -181,6 +181,7 @@ namespace LocalModelStudio.App
         private Button _headerUpdateButton;
         private string _latestAppReleaseUrl;
         private AppUpdateCheckResult _latestAppRelease;
+        private string _lastUpdateCheckError;
         private bool _appUpdateInFlight;
         private bool _lastServiceRunning;
         private int _lastDeploySplitH;
@@ -1712,7 +1713,6 @@ namespace LocalModelStudio.App
             };
             _checkUpdateButton = ActionButton("检查软件更新", Accent, new Func<Task>(CheckSoftwareUpdateAsync));
             _applyOnlineUpdateButton = ActionButton("立即在线更新", Color.FromArgb(5, 150, 105), new Func<Task>(ApplyOnlineUpdateAsync));
-            _applyOnlineUpdateButton.Enabled = false;
             updateActions.Controls.Add(_checkUpdateButton);
             updateActions.Controls.Add(_applyOnlineUpdateButton);
             updateActions.Controls.Add(ActionButton("打开发布下载页", Color.FromArgb(75, 85, 99), new Action(OpenProjectReleasesPage)));
@@ -2007,10 +2007,8 @@ namespace LocalModelStudio.App
         {
             if (result == null) return;
             _latestAppRelease = result;
+            _lastUpdateCheckError = null;
             _latestAppReleaseUrl = result.HtmlUrl;
-
-            if (_applyOnlineUpdateButton != null)
-                _applyOnlineUpdateButton.Enabled = result.HasUpdate && result.CanAutoUpdate;
 
             if (result.HasUpdate)
             {
@@ -2080,6 +2078,7 @@ namespace LocalModelStudio.App
             _helpUpdateStatus.ForeColor = TextMuted;
             _helpUpdateStatus.Text = "正在向 GitHub 查询 " + slug + " 最新版本…";
             if (_checkUpdateButton != null) _checkUpdateButton.Enabled = false;
+            if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = false;
             try
             {
                 var result = await AppUpdateService.CheckLatestAsync(url, CancellationToken.None);
@@ -2087,7 +2086,8 @@ namespace LocalModelStudio.App
             }
             catch (Exception ex)
             {
-                if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = false;
+                _latestAppRelease = null;
+                _lastUpdateCheckError = ex.Message;
                 var manifestPath = Path.Combine(DeploymentPaths.ProjectRoot, "artifacts", "release", "release-manifest.json");
                 var localHint = "";
                 if (File.Exists(manifestPath))
@@ -2105,6 +2105,7 @@ namespace LocalModelStudio.App
             finally
             {
                 if (_checkUpdateButton != null) _checkUpdateButton.Enabled = true;
+                if (_applyOnlineUpdateButton != null && !_appUpdateInFlight) _applyOnlineUpdateButton.Enabled = true;
             }
             LayoutHelpPage();
         }
@@ -2118,10 +2119,18 @@ namespace LocalModelStudio.App
                 return;
             }
 
-            if (_latestAppRelease == null)
+            if (_latestAppRelease == null || !_latestAppRelease.HasUpdate)
             {
                 await CheckSoftwareUpdateAsync();
-                if (_latestAppRelease == null) return;
+                if (_latestAppRelease == null)
+                {
+                    MessageBox.Show(
+                        "未能获取在线更新信息：" + (string.IsNullOrWhiteSpace(_lastUpdateCheckError) ? "请检查网络或仓库配置。" : _lastUpdateCheckError),
+                        "在线更新检查失败",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
             }
 
             if (!_latestAppRelease.HasUpdate)
@@ -2213,8 +2222,7 @@ namespace LocalModelStudio.App
                 if (!IsDisposed)
                 {
                     if (_checkUpdateButton != null) _checkUpdateButton.Enabled = true;
-                    if (_applyOnlineUpdateButton != null)
-                        _applyOnlineUpdateButton.Enabled = _latestAppRelease != null && _latestAppRelease.HasUpdate && _latestAppRelease.CanAutoUpdate;
+                    if (_applyOnlineUpdateButton != null) _applyOnlineUpdateButton.Enabled = true;
                     if (_headerUpdateButton != null) _headerUpdateButton.Enabled = true;
                 }
             }

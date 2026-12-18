@@ -133,10 +133,18 @@ jobs:
           "@
           [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
           $ErrorActionPreference = 'Continue'
-          & gh release view $tag 1>$null 2>$null
+          $existingRaw = & gh release view $tag --json assets 2>$null
           $exists = ($LASTEXITCODE -eq 0)
           $ErrorActionPreference = 'Stop'
           if ($exists) {
+            $existingRelease = $existingRaw | ConvertFrom-Json
+            $assetNames = @($existingRelease.assets | ForEach-Object { $_.name })
+            $hasZip = $assetNames -contains $manifest.package
+            $hasManifest = $assetNames -contains 'release-manifest.json'
+            if ($hasZip -and $hasManifest) {
+              Write-Host "Release $tag already contains $($manifest.package) and release-manifest.json; skipping overwrite."
+              return
+            }
             & gh release upload $tag $zipPath $manifestPath --clobber
             if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
             & gh release edit $tag --title "LocalModel Studio $tag" --notes-file $notesFile

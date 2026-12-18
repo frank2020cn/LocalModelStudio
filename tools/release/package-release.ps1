@@ -72,8 +72,9 @@ try {
         sha256 = $hash
         createdAt = (Get-Date).ToUniversalTime().ToString('o')
     }
-    $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'release-manifest.json') -Encoding UTF8
-    $manifest | ConvertTo-Json
+    $manifestJson = $manifest | ConvertTo-Json
+    [IO.File]::WriteAllText((Join-Path $output 'release-manifest.json'), $manifestJson, (New-Object Text.UTF8Encoding $false))
+    $manifestJson
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }

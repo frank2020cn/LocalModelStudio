@@ -151,7 +151,8 @@ $commitBlock
 
     Write-Host "[6/6] Tagging $tagName, pushing to $Remote, and publishing GitHub Release..."
     $headSha = (& git rev-parse HEAD).Trim()
-    $existingTag = (& git tag -l $tagName).Trim()
+    $existingTag = [string](& git tag -l $tagName)
+    $existingTag = $existingTag.Trim()
     if (-not [string]::IsNullOrWhiteSpace($existingTag)) {
         $existingTagSha = (& git rev-list -n 1 $tagName).Trim()
         if (-not $existingTagSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {

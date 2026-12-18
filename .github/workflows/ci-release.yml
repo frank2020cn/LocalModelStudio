@@ -83,55 +83,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: powershell
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = '${{ steps.ver.outputs.version }}'
           $tag = '${{ steps.ver.outputs.tag }}'
-          $manifest = Get-Content -LiteralPath 'artifacts\release\release-manifest.json' -Raw -Encoding UTF8 | ConvertFrom-Json
-          $zipPath = "artifacts\release\$($manifest.package)"
           $manifestPath = 'artifacts\release\release-manifest.json'
-          $prevEap = $ErrorActionPreference
-          $ErrorActionPreference = 'Continue'
-          $prevTag = (& git describe --tags --abbrev=0 --match 'v*' "$tag^" 2>$null)
-          $prevExit = $LASTEXITCODE
-          $ErrorActionPreference = $prevEap
-          $range = if ($prevExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTag)) { "$($prevTag.Trim())..$tag" } else { $tag }
-          $commits = & git log $range --no-merges --pretty=format:'- %s (%h)' 2>$null
-          $commitBlock = if ($commits) { ($commits -join "`r`n") } else { "- Release $tag" }
-          $sizeFormatted = ([int64]$manifest.size).ToString('N0')
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          $zipPath = "artifacts\release\$($manifest.package)"
           $notesFile = 'artifacts\release\ci-release-notes.md'
-          $notes = @"
-          ## LocalModel Studio $tag (Windows x64)
-
-          ### 变更摘要
-          $commitBlock
-
-          ---
-
-          ### 发行包说明
-          - **安装包**：``$($manifest.package)``（``$sizeFormatted`` 字节）
-          - **清单文件**：``release-manifest.json``
-          - **SHA-256**：``$($manifest.sha256)``
-
-          ---
-
-          ### 在线热更新与手动安装
-
-          **已安装用户（应用内热更新）：**
-          打开软件“4. 帮助与更新”页面，点击 **“检查软件更新” → “立即在线更新”**，即可自动下载、校验 SHA-256、备份旧版本并重启完成更新。
-
-          **首次安装（每用户安装，无需管理员权限）：**
-          ``````powershell
-          .\tools\release\install.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256)
-          ``````
-
-          **命令行覆盖更新：**
-          ``````powershell
-          .\tools\release\apply-update.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256) -InstallRoot "`$env:LOCALAPPDATA\Programs\LocalModelStudio"
-          ``````
-          "@
-          [IO.File]::WriteAllText($notesFile, $notes, (New-Object Text.UTF8Encoding $false))
+          & .\tools\release\generate-release-notes.ps1 -Tag $tag -ManifestPath $manifestPath -OutputPath $notesFile -TargetRef $tag | Out-Null
           $ErrorActionPreference = 'Continue'
           $existingRaw = & gh release view $tag --json assets 2>$null
           $exists = ($LASTEXITCODE -eq 0)

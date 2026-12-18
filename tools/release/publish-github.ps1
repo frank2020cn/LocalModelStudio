@@ -82,52 +82,7 @@ try {
 
     $generatedNotes = Join-Path $releaseDir ("release-notes-$Version.md")
     if ([string]::IsNullOrWhiteSpace($NotesFile)) {
-        $prevTag = Invoke-NativeQuiet { git describe --tags --abbrev=0 --match 'v*' }
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prevTag)) {
-            $logRange = 'HEAD'
-        } elseif ($prevTag.Trim().Equals($tagName, [StringComparison]::OrdinalIgnoreCase)) {
-            $olderTag = Invoke-NativeQuiet { git describe --tags --abbrev=0 --match 'v*' "$tagName^" }
-            $logRange = if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($olderTag)) { "$($olderTag.Trim())..HEAD" } else { 'HEAD' }
-        } else {
-            $logRange = "$($prevTag.Trim())..HEAD"
-        }
-        $commits = Invoke-NativeQuiet { git log $logRange --no-merges --pretty=format:'- %s (%h)' }
-        $commitBlock = if ($commits) { ($commits -join "`r`n") } else { "- Release $tagName" }
-        $sizeFormatted = ([int64]$manifest.size).ToString('N0')
-        $notesContent = @"
-## LocalModel Studio $tagName (Windows x64)
-
-### 变更摘要
-$commitBlock
-
----
-
-### 发行包说明
-- **安装包**：``$($manifest.package)``（``$sizeFormatted`` 字节）
-- **清单文件**：``release-manifest.json``
-- **SHA-256**：``$($manifest.sha256)``
-
-> 注：本便携包仅包含管理程序、图标、内置中文 Web 界面、模型目录、模板及维护脚本，**不包含** GGUF 模型权重、``llama.cpp`` 运行时、托管实例、下载缓存或日志。
-
----
-
-### 在线热更新与手动安装
-
-**已安装用户（应用内热更新）：**
-打开软件“4. 帮助与更新”页面，点击 **“检查软件更新” → “立即在线更新”**，即可自动下载、校验 SHA-256、备份旧版本并重启完成更新。
-
-**首次安装（每用户安装，无需管理员权限）：**
-``````powershell
-.\tools\release\install.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256)
-``````
-
-**命令行覆盖更新（自动备份，不触碰模型与运行时）：**
-``````powershell
-.\tools\release\apply-update.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256) -InstallRoot "`$env:LOCALAPPDATA\Programs\LocalModelStudio"
-``````
-"@
-        [IO.File]::WriteAllText($generatedNotes, $notesContent, (New-Object Text.UTF8Encoding $false))
-        $NotesFile = $generatedNotes
+        $NotesFile = & (Join-Path $PSScriptRoot 'generate-release-notes.ps1') -Tag $tagName -ManifestPath $manifestPath -OutputPath $generatedNotes -TargetRef 'HEAD'
     } else {
         $NotesFile = [IO.Path]::GetFullPath($NotesFile)
         if (-not (Test-Path -LiteralPath $NotesFile -PathType Leaf)) { throw "Notes file not found: $NotesFile" }

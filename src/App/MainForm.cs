@@ -22,6 +22,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -1435,13 +1436,13 @@ namespace LocalModelStudio.App
             AddDeployRow(settings, 0, "已下载模型", _deployModelChoice, ActionButton("重新生成方案", Color.FromArgb(37, 99, 235), new Func<Task>(AutoConfigureDeploymentAsync)));
 
             _runtimePath = new TextBox { Dock = DockStyle.Fill };
-            AddDeployRow(settings, 1, "llama.cpp 运行时", _runtimePath, ActionButton("获取 / 导入", Color.FromArgb(37, 99, 235), new Func<Task>(AcquireRuntimeAsync)));
+            AddDeployRow(settings, 1, "llama.cpp 运行时", _runtimePath, new Panel { Width = 1, Height = 1, BackColor = Surface });
 
             _modelPath = new TextBox { Dock = DockStyle.Fill };
-            AddDeployRow(settings, 2, "GGUF 模型文件", _modelPath, ActionButton("手动覆盖", Color.FromArgb(75, 85, 99), new Action(BrowseModel)));
+            AddDeployRow(settings, 2, "GGUF 模型文件", _modelPath, new Panel { Width = 1, Height = 1, BackColor = Surface });
 
             _templatePath = new TextBox { Dock = DockStyle.Fill };
-            AddDeployRow(settings, 3, "Chat Template", _templatePath, ActionButton("手动覆盖", Color.FromArgb(75, 85, 99), new Action(BrowseTemplate)));
+            AddDeployRow(settings, 3, "Chat Template", _templatePath, new Panel { Width = 1, Height = 1, BackColor = Surface });
 
             // 参数行：实例 ID + 端口 + Context（单层 FlowLayoutPanel，无嵌套）
             _deployParamFlow = new FlowLayoutPanel
@@ -1713,7 +1714,7 @@ namespace LocalModelStudio.App
             _applyOnlineUpdateButton = ActionButton("立即在线更新", Color.FromArgb(5, 150, 105), new Func<Task>(ApplyOnlineUpdateAsync));
             updateActions.Controls.Add(_applyOnlineUpdateButton);
             updateActions.Controls.Add(ActionButton("打开发布下载页", Color.FromArgb(75, 85, 99), new Action(OpenProjectReleasesPage)));
-            updateActions.Controls.Add(ActionButton("检查 llama.cpp 引擎更新", Color.FromArgb(2, 132, 199), new Func<Task>(CheckLlamaCppUpdateAsync)));
+            updateActions.Controls.Add(ActionButton("检查 llama.cpp 版本", Color.FromArgb(2, 132, 199), new Func<Task>(CheckLlamaCppUpdateAsync)));
             updateActions.Controls.Add(ActionButton("打开本地发布目录", Color.FromArgb(75, 85, 99), new Action(OpenLocalReleaseDirectory)));
 
             var initialUpdateSettings = AppUpdateService.LoadSettings();
@@ -2224,22 +2225,235 @@ namespace LocalModelStudio.App
         private async Task CheckLlamaCppUpdateAsync()
         {
             _helpEngineStatus.ForeColor = TextMuted;
-            _helpEngineStatus.Text = "正在查询 ggml-org/llama.cpp 最新官方发布…";
+            _helpEngineStatus.Text = "正在检测本地 llama.cpp 版本并查询 ggml-org/llama.cpp 最新官方发布…";
+            LayoutHelpPage();
             try
             {
+                string localDir, localTag;
+                int localBuild;
+                DetectLocalLlamaCppVersion(out localDir, out localTag, out localBuild);
+                var hasLocal = !string.IsNullOrWhiteSpace(localDir) && File.Exists(Path.Combine(localDir, "llama-server.exe"));
+                var localLabel = hasLocal
+                    ? (string.IsNullOrWhiteSpace(localTag) ? Path.GetFileName(localDir) : localTag)
+                    : "未安装";
+
                 var release = await FetchLatestGitHubReleaseAsync("ggml-org/llama.cpp");
-                var tag = release != null && release.ContainsKey("tag_name") ? Convert.ToString(release["tag_name"]) : "";
-                var htmlUrl = release != null && release.ContainsKey("html_url") ? Convert.ToString(release["html_url"]) : OfficialEngineGitHubUrl + "/releases";
-                var published = release != null && release.ContainsKey("published_at") ? Convert.ToString(release["published_at"]) : "";
-                _helpEngineStatus.ForeColor = Color.FromArgb(22, 128, 92);
-                _helpEngineStatus.Text = "llama.cpp 官方最新版本：" + tag + (string.IsNullOrEmpty(published) ? "" : "（发布时间 " + published + "）") + "。可在部署页点击“获取 / 导入”自动更新运行时，或访问：" + htmlUrl;
+                var remoteTag = release != null && release.ContainsKey("tag_name") ? Convert.ToString(release["tag_name"]).Trim() : "";
+                var htmlUrl = release != null && release.ContainsKey("html_url") ? Convert.ToString(release["html_url"]).Trim() : OfficialEngineGitHubUrl + "/releases";
+                var published = release != null && release.ContainsKey("published_at") ? Convert.ToString(release["published_at"]).Trim() : "";
+                var publishedLine = string.IsNullOrEmpty(published) ? "" : "\r\n• 发布时间：" + published;
+                var remoteBuild = ParseLlamaBuildNumber(remoteTag);
+
+                var isNewer = !hasLocal
+                    || (remoteBuild > 0 && (localBuild <= 0 || remoteBuild > localBuild))
+                    || (remoteBuild <= 0 && !string.IsNullOrEmpty(remoteTag) && !string.Equals(remoteTag, localTag, StringComparison.OrdinalIgnoreCase));
+
+                if (!hasLocal)
+                {
+                    _helpEngineStatus.ForeColor = Color.FromArgb(180, 83, 9);
+                    _helpEngineStatus.Text = "未检测到本地 llama.cpp 运行时，官方最新版本：" + remoteTag + "。";
+                    LayoutHelpPage();
+                    var installAns = MessageBox.Show(
+                        "当前未检测到本地 llama.cpp 运行时。\r\n• 官方最新版本：" + remoteTag + publishedLine + "\r\n\r\n是否立即下载并安装适合当前硬件的官方版本？",
+                        "检查 llama.cpp 版本",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Information);
+                    if (installAns == DialogResult.Yes)
+                    {
+                        await UpgradeLlamaCppFromHelpAsync();
+                    }
+                    return;
+                }
+
+                if (isNewer)
+                {
+                    _helpEngineStatus.ForeColor = Accent;
+                    _helpEngineStatus.Text = "发现 llama.cpp 新版本：" + remoteTag + "（当前本地：" + localLabel + "）。";
+                    LayoutHelpPage();
+                    var upgradeAns = MessageBox.Show(
+                        "检测到 llama.cpp 官方新版本！\r\n\r\n• 当前本地版本：" + localLabel + "\r\n• 官方最新版本：" + remoteTag + publishedLine + "\r\n\r\n是否立即下载并升级到最新官方版本？（将校验 SHA-256 并保存到独立 runtimes 目录）",
+                        "发现 llama.cpp 新版本",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Information);
+                    if (upgradeAns == DialogResult.Yes)
+                    {
+                        await UpgradeLlamaCppFromHelpAsync();
+                    }
+                }
+                else
+                {
+                    _helpEngineStatus.ForeColor = Color.FromArgb(22, 128, 92);
+                    _helpEngineStatus.Text = "当前本地 llama.cpp（" + localLabel + "）已经是最新版本（官方最新：" + remoteTag + "），无需更新。";
+                    LayoutHelpPage();
+                    MessageBox.Show(
+                        "当前本地 llama.cpp（" + localLabel + "）已经是最新版本，无需更新。\r\n• 官方最新版本：" + remoteTag + publishedLine,
+                        "检查 llama.cpp 版本",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
             }
             catch (Exception ex)
             {
                 _helpEngineStatus.ForeColor = Color.FromArgb(185, 28, 28);
                 _helpEngineStatus.Text = "查询 llama.cpp 官方版本失败：" + ex.Message;
+                LayoutHelpPage();
+                MessageBox.Show("查询 llama.cpp 版本失败：" + ex.Message, "检查 llama.cpp 版本", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            LayoutHelpPage();
+        }
+
+        private async Task UpgradeLlamaCppFromHelpAsync()
+        {
+            try
+            {
+                if (_lastSnapshot == null) { await ScanAsync(); if (_lastSnapshot == null) throw new InvalidOperationException("尚未完成硬件检测。"); }
+                _helpEngineStatus.ForeColor = Accent;
+                _helpEngineStatus.Text = "正在下载并校验官方 llama.cpp 运行时…";
+                LayoutHelpPage();
+                var installer = new OfficialRuntimeInstaller();
+                var result = await installer.InstallAsync(_lastSnapshot, (name, percentage) =>
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (IsDisposed) return;
+                        _helpEngineStatus.ForeColor = Accent;
+                        _helpEngineStatus.Text = "正在下载官方 llama.cpp：" + name + "  " + percentage + "%";
+                    }));
+                }, CancellationToken.None);
+                if (_runtimePath != null) _runtimePath.Text = result.RuntimeDirectory;
+                _helpEngineStatus.ForeColor = Color.FromArgb(22, 128, 92);
+                _helpEngineStatus.Text = "llama.cpp 已升级至最新版本：" + result.ReleaseTag + "（" + result.Backend + "）。";
+                LayoutHelpPage();
+                MessageBox.Show("已成功下载并安装最新 llama.cpp 运行时：\r\n" + result.RuntimeDirectory + "\r\n版本：" + result.ReleaseTag + "（" + result.Backend + "）", "llama.cpp 升级完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ScanAsync();
+            }
+            catch (Exception ex)
+            {
+                _helpEngineStatus.ForeColor = Color.FromArgb(185, 28, 28);
+                _helpEngineStatus.Text = "llama.cpp 升级失败：" + ex.Message;
+                LayoutHelpPage();
+                MessageBox.Show("llama.cpp 升级失败：" + ex.Message, "升级失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void DetectLocalLlamaCppVersion(out string runtimeDir, out string tag, out int buildNumber)
+        {
+            runtimeDir = null;
+            tag = null;
+            buildNumber = 0;
+
+            var candidates = new List<string>();
+            Action<string> addCandidate = dir =>
+            {
+                if (string.IsNullOrWhiteSpace(dir)) return;
+                try
+                {
+                    var full = Path.GetFullPath(dir.Trim());
+                    if (Directory.Exists(full) && File.Exists(Path.Combine(full, "llama-server.exe")) && !candidates.Contains(full))
+                        candidates.Add(full);
+                }
+                catch { }
+            };
+
+            if (_activeProfile != null) addCandidate(_activeProfile.RuntimeDirectory);
+            if (_runtimePath != null) addCandidate(_runtimePath.Text);
+            if (_lastSnapshot != null)
+            {
+                var matched = AutoDeploymentResolver.FindMatchingRuntimeDirectory(new HardwarePlanner().Create(_lastSnapshot), CollectKnownRuntimeHints(_lastSnapshot));
+                addCandidate(matched);
+                foreach (var d in _lastSnapshot.DiscoveredRuntimes) addCandidate(d);
+            }
+            if (Directory.Exists(DeploymentPaths.Runtimes))
+            {
+                foreach (var d in Directory.GetDirectories(DeploymentPaths.Runtimes)) addCandidate(d);
+            }
+
+            foreach (var dir in candidates)
+            {
+                string t;
+                int b;
+                ReadRuntimeDirectoryVersion(dir, out t, out b);
+                if (runtimeDir == null || b > buildNumber)
+                {
+                    runtimeDir = dir;
+                    tag = t;
+                    buildNumber = b;
+                    if (b > 0 && _activeProfile != null && string.Equals(dir, Path.GetFullPath(_activeProfile.RuntimeDirectory), StringComparison.OrdinalIgnoreCase))
+                        break;
+                }
+            }
+        }
+
+        private static void ReadRuntimeDirectoryVersion(string runtimeDir, out string tag, out int buildNumber)
+        {
+            tag = null;
+            buildNumber = 0;
+            try
+            {
+                var sourceTxt = Path.Combine(runtimeDir, "runtime-source.txt");
+                if (File.Exists(sourceTxt))
+                {
+                    var text = File.ReadAllText(sourceTxt, Encoding.UTF8);
+                    var m = Regex.Match(text, @"/releases/tag/([^\s\r\n]+)", RegexOptions.IgnoreCase);
+                    if (m.Success)
+                    {
+                        tag = m.Groups[1].Value.Trim();
+                        buildNumber = ParseLlamaBuildNumber(tag);
+                        if (buildNumber > 0) return;
+                    }
+                }
+            }
+            catch { }
+
+            var folderName = Path.GetFileName(runtimeDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? "";
+            var dirMatch = Regex.Match(folderName, @"\b(b\d{3,})\b", RegexOptions.IgnoreCase);
+            if (dirMatch.Success)
+            {
+                tag = dirMatch.Groups[1].Value.ToLowerInvariant();
+                buildNumber = ParseLlamaBuildNumber(tag);
+                if (buildNumber > 0) return;
+            }
+
+            try
+            {
+                var exe = Path.Combine(runtimeDir, "llama-server.exe");
+                using (var proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = "--version",
+                    WorkingDirectory = AsciiPathHelper.ResolveReadableDirectory(runtimeDir, "runtime"),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }))
+                {
+                    var stdout = proc.StandardOutput.ReadToEnd();
+                    var stderr = proc.StandardError.ReadToEnd();
+                    if (!proc.WaitForExit(3000)) { try { proc.Kill(); } catch { } }
+                    var combined = stdout + "\n" + stderr;
+                    var verMatch = Regex.Match(combined, @"version:\s*(\d+)", RegexOptions.IgnoreCase);
+                    if (!verMatch.Success) verMatch = Regex.Match(combined, @"\bb(\d{3,})\b", RegexOptions.IgnoreCase);
+                    if (verMatch.Success)
+                    {
+                        int parsed;
+                        if (int.TryParse(verMatch.Groups[1].Value, out parsed) && parsed > 0)
+                        {
+                            buildNumber = parsed;
+                            tag = "b" + parsed;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static int ParseLlamaBuildNumber(string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return 0;
+            var m = Regex.Match(tag.Trim(), @"(\d+)");
+            int val;
+            return m.Success && int.TryParse(m.Groups[1].Value, out val) ? val : 0;
         }
 
         private void AddActionGroupRow(TableLayoutPanel grid, int row, string caption, Control[] buttons)
@@ -5276,21 +5490,6 @@ namespace LocalModelStudio.App
             }
         }
 
-        private void BrowseRuntime()
-        {
-            using (var dialog = new FolderBrowserDialog { Description = "选择包含 llama-server.exe 的已审计运行时目录" })
-                if (dialog.ShowDialog(this) == DialogResult.OK) _runtimePath.Text = dialog.SelectedPath;
-        }
-
-        private async Task AcquireRuntimeAsync()
-        {
-            var answer = MessageBox.Show("选择运行时来源：\r\n\r\n“是”——检测硬件并下载 llama.cpp 官方运行时\r\n“否”——导入已有且可信的 llama.cpp 目录\r\n“取消”——不进行操作", "获取 llama.cpp", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (answer == DialogResult.Cancel) return;
-            if (answer == DialogResult.No) { BrowseRuntime(); return; }
-            try { await DownloadOfficialRuntimeAsync(); await ConfigureDeploymentAutomaticallyAsync(true); }
-            catch (Exception ex) { UpdateServiceStatusText("运行时获取失败：" + ex.Message, Color.FromArgb(185, 28, 28)); MessageBox.Show(ex.Message, "运行时获取失败", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        }
-
         private async Task DownloadOfficialRuntimeAsync()
         {
             if (_lastSnapshot == null) { await ScanAsync(); if (_lastSnapshot == null) throw new InvalidOperationException("尚未完成硬件检测。"); }
@@ -5299,17 +5498,6 @@ namespace LocalModelStudio.App
             var result = await installer.InstallAsync(_lastSnapshot, (name, percentage) => BeginInvoke(new Action(() => { UpdateServiceStatusText("下载官方运行时：" + name + "  " + percentage + "%", TextPrimary); })), CancellationToken.None);
             _runtimePath.Text = result.RuntimeDirectory;
             UpdateServiceStatusText("官方运行时已下载、校验并导入：" + result.ReleaseTag + " / " + result.Backend, Color.FromArgb(22, 128, 92));
-        }
-
-        private void BrowseModel()
-        {
-            using (var dialog = new OpenFileDialog { Filter = "GGUF 模型 (*.gguf)|*.gguf", CheckFileExists = true, InitialDirectory = Directory.Exists(_downloadPath.Text) ? _downloadPath.Text : DeploymentPaths.Models })
-            {
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                _modelPath.Text = dialog.FileName;
-                if (_instanceId != null && string.IsNullOrWhiteSpace(_instanceId.Text))
-                    _instanceId.Text = SuggestInstanceIdForModelPath(dialog.FileName, null);
-            }
         }
 
         private string SuggestInstanceIdForModelPath(string modelPath, ModelEntry matched)
@@ -5342,12 +5530,6 @@ namespace LocalModelStudio.App
             if (Directory.Exists(Path.Combine(DeploymentPaths.Managed, baseId)))
                 baseId += "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
             return baseId;
-        }
-
-        private void BrowseTemplate()
-        {
-            using (var dialog = new OpenFileDialog { Filter = "Jinja 模板 (*.jinja)|*.jinja|All files (*.*)|*.*", CheckFileExists = true })
-                if (dialog.ShowDialog(this) == DialogResult.OK) _templatePath.Text = dialog.FileName;
         }
 
         private async Task CreateDeploymentAsync(bool showCreatedDialog = true)
@@ -5567,18 +5749,15 @@ namespace LocalModelStudio.App
                 _activeProfile != null ? _activeProfile.RuntimeDirectory : (_runtimePath != null ? _runtimePath.Text.Trim() : ""),
                 _activeProfile != null ? _activeProfile.ModelPath : (_modelPath != null ? _modelPath.Text.Trim() : ""),
                 _deployMoe != null && _deployMoe.Checked,
-                _deployPort != null ? (int)_deployPort.Value : 8080,
-                _deployContext != null ? (int)_deployContext.Value : 8192,
-                _deployLan != null && _deployLan.Checked,
-                SelectedWebUiLanguage());
+                _deployContext != null ? (int)_deployContext.Value : 8192);
 
             var initial = isEditingActive
                 ? ManualDeploymentParams.FromProfile(_activeProfile)
                 : (_pendingManualParams ?? defaultsFactory());
 
             var targetDesc = isEditingActive
-                ? "正在微调当前实例参数：" + _activeProfile.DisplayName + "（保存后将直接写入 instance.json）。"
-                : "当前尚未创建实例：以下参数微调将暂存，并在点击“一键部署并启动”创建实例时自动应用。";
+                ? "正在微调当前实例推理参数：" + _activeProfile.DisplayName + "（保存后将直接写入 instance.json）。"
+                : "当前尚未创建实例：以下推理参数微调将暂存，并在点击“一键部署并启动”创建实例时自动应用。";
 
             ManualDeploymentParams edited = null;
             using (var dialog = new ManualParameterDialog(targetDesc, initial, defaultsFactory))
@@ -5590,12 +5769,8 @@ namespace LocalModelStudio.App
             _suppressAutoConfigure = true;
             try
             {
-                if (_deployPort != null) _deployPort.Value = edited.Port;
                 if (_deployContext != null) _deployContext.Value = edited.ContextSize;
                 if (_deployMoe != null) _deployMoe.Checked = edited.IsMoe;
-                if (_deployLan != null) _deployLan.Checked = edited.AllowLan;
-                if (_deployWebUiLanguage != null)
-                    _deployWebUiLanguage.SelectedIndex = string.Equals(edited.WebUiLanguage, "en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             }
             finally { _suppressAutoConfigure = false; }
 

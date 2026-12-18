@@ -107,10 +107,16 @@ try {
     Write-Host "[6/6] Tagging $tagName, pushing to $Remote, and publishing GitHub Release..."
     $headSha = (& git rev-parse HEAD).Trim()
     $existingTag = "$(git tag -l $tagName)".Trim()
+    $forcePushTag = $false
     if (-not [string]::IsNullOrWhiteSpace($existingTag)) {
         $existingTagSha = (& git rev-list -n 1 $tagName).Trim()
         if (-not $existingTagSha.Equals($headSha, [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Tag $tagName already exists at $existingTagSha, not HEAD ($headSha)."
+            if (-not $UpdateExisting) {
+                throw "Tag $tagName already exists at $existingTagSha, not HEAD ($headSha). Pass -UpdateExisting to move tag and overwrite release."
+            }
+            & git tag -fa $tagName -m "Release $tagName"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update tag $tagName." }
+            $forcePushTag = $true
         }
     } else {
         & git tag -a $tagName -m "Release $tagName"
@@ -119,7 +125,11 @@ try {
 
     & git push $Remote $currentBranch
     if ($LASTEXITCODE -ne 0) { throw "Failed to push branch $currentBranch to $Remote." }
-    & git push $Remote $tagName
+    if ($forcePushTag) {
+        & git push --force $Remote $tagName
+    } else {
+        & git push $Remote $tagName
+    }
     if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tagName to $Remote." }
 
     Invoke-NativeQuiet { gh release view $tagName 1>$null } | Out-Null

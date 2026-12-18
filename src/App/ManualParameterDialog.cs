@@ -1,4 +1,3 @@
-using LocalModelStudio.Deployment;
 using LocalModelStudio.Domain;
 using LocalModelStudio.Feasibility;
 using System;
@@ -12,7 +11,6 @@ namespace LocalModelStudio.App
     internal sealed class ManualDeploymentParams
     {
         public int ContextSize { get; set; }
-        public int Port { get; set; }
         public int Threads { get; set; }
         public int BatchThreads { get; set; }
         public bool IsMoe { get; set; }
@@ -22,8 +20,6 @@ namespace LocalModelStudio.App
         public string CacheTypeK { get; set; }
         public string CacheTypeV { get; set; }
         public int PromptCacheMiB { get; set; }
-        public bool AllowLan { get; set; }
-        public string WebUiLanguage { get; set; }
         public string Backend { get; set; }
 
         public static ManualDeploymentParams FromProfile(DeploymentProfile profile)
@@ -31,7 +27,6 @@ namespace LocalModelStudio.App
             return new ManualDeploymentParams
             {
                 ContextSize = Clamp(profile.ContextSize, 2048, 262144),
-                Port = Clamp(profile.Port, 1024, 65535),
                 Threads = Clamp(profile.Threads, 1, 128),
                 BatchThreads = Clamp(profile.BatchThreads, 1, 256),
                 IsMoe = profile.IsMoe,
@@ -41,8 +36,6 @@ namespace LocalModelStudio.App
                 CacheTypeK = NormalizeKvType(profile.CacheTypeK, "f16"),
                 CacheTypeV = NormalizeKvType(profile.CacheTypeV, "f16"),
                 PromptCacheMiB = Clamp(profile.PromptCacheMiB, 0, 32768),
-                AllowLan = profile.AllowLan,
-                WebUiLanguage = string.Equals(profile.WebUiLanguage, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-CN",
                 Backend = string.IsNullOrWhiteSpace(profile.Backend) ? "cpu" : profile.Backend.Trim().ToLowerInvariant()
             };
         }
@@ -52,10 +45,7 @@ namespace LocalModelStudio.App
             string runtimeDirectory,
             string modelPath,
             bool isMoe,
-            int port,
-            int contextSize,
-            bool allowLan,
-            string webUiLanguage)
+            int contextSize)
         {
             var logical = environment != null ? Math.Max(1, environment.LogicalProcessors) : Math.Max(1, Environment.ProcessorCount);
             var plan = new HardwarePlanner().Create(environment ?? new EnvironmentSnapshot { RamGiB = 16, LogicalProcessors = logical });
@@ -75,7 +65,6 @@ namespace LocalModelStudio.App
             return new ManualDeploymentParams
             {
                 ContextSize = Clamp(contextSize > 0 ? contextSize : plan.ContextSize, 2048, 262144),
-                Port = Clamp(port > 0 ? port : 8080, 1024, 65535),
                 Threads = Math.Min(8, logical),
                 BatchThreads = Math.Min(16, logical),
                 IsMoe = isMoe,
@@ -85,8 +74,6 @@ namespace LocalModelStudio.App
                 CacheTypeK = NormalizeKvType(plan.CacheTypeK, "f16"),
                 CacheTypeV = cudaRuntime ? NormalizeKvType(plan.CacheTypeV, "f16") : "f16",
                 PromptCacheMiB = 1024,
-                AllowLan = allowLan,
-                WebUiLanguage = string.Equals(webUiLanguage, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-CN",
                 Backend = cudaRuntime ? "cuda" : vulkanRuntime ? "vulkan" : "cpu"
             };
         }
@@ -95,7 +82,6 @@ namespace LocalModelStudio.App
         {
             if (profile == null) return;
             profile.ContextSize = ContextSize;
-            profile.Port = Port;
             profile.Threads = Threads;
             profile.BatchThreads = BatchThreads;
             profile.IsMoe = IsMoe;
@@ -105,8 +91,6 @@ namespace LocalModelStudio.App
             profile.CacheTypeK = CacheTypeK;
             profile.CacheTypeV = CacheTypeV;
             profile.PromptCacheMiB = PromptCacheMiB;
-            profile.AllowLan = AllowLan;
-            profile.WebUiLanguage = WebUiLanguage;
             profile.CompatibilityFallback = null;
 
             if (GpuLayers == 0)
@@ -134,8 +118,6 @@ namespace LocalModelStudio.App
             sb.Append(" -ctv ").Append(CacheTypeV);
             if (IsMoe) sb.Append(" -ncmoe ").Append(CpuMoeLayers);
             sb.Append(" --cache-ram ").Append(PromptCacheMiB);
-            sb.Append(" --host ").Append(AllowLan ? "0.0.0.0" : "127.0.0.1");
-            sb.Append(" --port ").Append(Port);
             return sb.ToString();
         }
 
@@ -167,9 +149,6 @@ namespace LocalModelStudio.App
         private readonly ComboBox _cacheV;
         private readonly NumericUpDown _contextSize;
         private readonly NumericUpDown _promptCacheMiB;
-        private readonly NumericUpDown _port;
-        private readonly CheckBox _allowLan;
-        private readonly ComboBox _webUiLang;
         private readonly TextBox _previewBox;
         private readonly string _baseBackend;
         private bool _updating;
@@ -192,7 +171,7 @@ namespace LocalModelStudio.App
             Font = new Font("Microsoft YaHei UI", 9F);
             BackColor = Color.FromArgb(245, 246, 248);
             ForeColor = Color.FromArgb(24, 26, 31);
-            ClientSize = new Size(700, 545);
+            ClientSize = new Size(700, 465);
 
             var root = new TableLayoutPanel
             {
@@ -262,10 +241,6 @@ namespace LocalModelStudio.App
             _contextSize.ThousandsSeparator = true;
             _promptCacheMiB = CreateNumeric(0, 32768, 256);
             _promptCacheMiB.ThousandsSeparator = true;
-            _port = CreateNumeric(1024, 65535, 1);
-            _allowLan = new CheckBox { Text = "允许局域网访问 (0.0.0.0)", AutoSize = true, Margin = new Padding(0, 4, 0, 4), BackColor = Color.White };
-            _webUiLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 178 };
-            _webUiLang.Items.AddRange(new object[] { "中文界面（内置）", "原版英文（llama.cpp）" });
 
             AddPairRow(grid, 0, "推理线程 (-t)", _threads, "批处理线程 (-tb)", _batchThreads);
             AddSpanRow(grid, 1, "GPU 卸载 (-ngl)", gpuFlow);
@@ -273,8 +248,6 @@ namespace LocalModelStudio.App
             AddSpanRow(grid, 3, "注意力加速", _flashAttention);
             AddPairRow(grid, 4, "K Cache (-ctk)", _cacheK, "V Cache (-ctv)", _cacheV);
             AddPairRow(grid, 5, "上下文 (-c)", _contextSize, "Prompt 缓存 (MiB)", _promptCacheMiB);
-            AddPairRow(grid, 6, "服务端口 (--port)", _port, "Web 界面", _webUiLang);
-            AddSpanRow(grid, 7, "网络监听", _allowLan);
 
             card.Controls.Add(grid);
 
@@ -350,9 +323,6 @@ namespace LocalModelStudio.App
             _cacheV.SelectedIndexChanged += refresh;
             _contextSize.ValueChanged += refresh;
             _promptCacheMiB.ValueChanged += refresh;
-            _port.ValueChanged += refresh;
-            _allowLan.CheckedChanged += refresh;
-            _webUiLang.SelectedIndexChanged += refresh;
         }
 
         private void LoadValues(ManualDeploymentParams p)
@@ -388,9 +358,6 @@ namespace LocalModelStudio.App
                 SelectItem(_cacheV, p.CacheTypeV);
                 _contextSize.Value = p.ContextSize;
                 _promptCacheMiB.Value = p.PromptCacheMiB;
-                _port.Value = p.Port;
-                _allowLan.Checked = p.AllowLan;
-                _webUiLang.SelectedIndex = string.Equals(p.WebUiLanguage, "en", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             }
             finally { _updating = false; }
             UpdatePreview();
@@ -411,16 +378,13 @@ namespace LocalModelStudio.App
                 CacheTypeV = Convert.ToString(_cacheV.SelectedItem ?? "f16"),
                 ContextSize = (int)_contextSize.Value,
                 PromptCacheMiB = (int)_promptCacheMiB.Value,
-                Port = (int)_port.Value,
-                AllowLan = _allowLan.Checked,
-                WebUiLanguage = _webUiLang.SelectedIndex == 1 ? "en" : "zh-CN",
                 Backend = ngl == 0 ? "cpu" : _baseBackend
             };
         }
 
         private void UpdatePreview()
         {
-            _previewBox.Text = "llama-server.exe 参数预览：" + Environment.NewLine + CollectParams().FormatPreviewFlags();
+            _previewBox.Text = "llama-server.exe 推理参数预览：" + Environment.NewLine + CollectParams().FormatPreviewFlags();
         }
 
         private void OnResetDefaults()

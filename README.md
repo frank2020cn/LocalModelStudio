@@ -129,3 +129,9 @@ build.cmd
 - [模型类型分类说明](docs/MODEL-TYPES.md)
 - [发布、热更新、安装与回滚](docs/RELEASE.md)
 - [里程碑路线图](docs/ROADMAP.md)
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。模型权重与第三方运行时遵循各自的许可协议。

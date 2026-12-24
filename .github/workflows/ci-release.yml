@@ -76,7 +76,7 @@ jobs:
         with:
           name: LocalModelStudio-${{ steps.ver.outputs.version }}-win-x64
           path: |
-            artifacts/release/LocalModelStudio-${{ steps.ver.outputs.version }}-win-x64.zip
+            artifacts/release/LocalModelStudio.exe
             artifacts/release/release-manifest.json
 
       - name: Generate Release Notes and Publish GitHub Release

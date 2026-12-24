@@ -250,7 +250,7 @@ namespace LocalModelStudio.Runtime
             if (!string.IsNullOrWhiteSpace(p.TemplatePath)) Add(b, "--chat-template-file", AsciiPathHelper.ResolveReadableFile(p.TemplatePath, "templates"));
             if (string.Equals(p.WebUiLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase))
             {
-                var webUiZh = DeploymentPaths.WebUiZh;
+                var webUiZh = DeploymentPaths.EnsureWebUiZhDirectory();
                 if (Directory.Exists(webUiZh) && File.Exists(Path.Combine(webUiZh, "index.html"))) Add(b, "--path", AsciiPathHelper.ResolveReadableDirectory(webUiZh, "webui-zh"));
             }
             Add(b, "--host", p.AllowLan ? "0.0.0.0" : "127.0.0.1"); Add(b, "--port", p.Port.ToString());

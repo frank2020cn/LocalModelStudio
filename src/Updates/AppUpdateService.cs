@@ -209,6 +209,7 @@ namespace LocalModelStudio.Updates
             };
 
             string assetDigestSha = null;
+            var hasExeAsset = false;
             var assets = release.ContainsKey("assets") ? release["assets"] as object[] : null;
             if (assets != null)
             {
@@ -224,7 +225,20 @@ namespace LocalModelStudio.Updates
                     {
                         result.ManifestDownloadUrl = url;
                     }
-                    else if (IsWindowsReleaseZip(name))
+                    else if (IsSingleExecutableAsset(name))
+                    {
+                        if (!hasExeAsset || string.Equals(name, "LocalModelStudio.exe", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasExeAsset = true;
+                            result.PackageFileName = name;
+                            result.PackageDownloadUrl = url;
+                            result.PackageSizeBytes = GetLong(asset, "size");
+                            var digest = GetString(asset, "digest");
+                            if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && digest.Length == 71)
+                                assetDigestSha = digest.Substring(7).ToLowerInvariant();
+                        }
+                    }
+                    else if (!hasExeAsset && IsWindowsReleaseZip(name))
                     {
                         if (string.IsNullOrEmpty(result.PackageDownloadUrl) ||
                             name.StartsWith("LocalModelStudio-", StringComparison.OrdinalIgnoreCase))
@@ -324,11 +338,11 @@ namespace LocalModelStudio.Updates
             return destination;
         }
 
-        public static void StageAndLaunchHotUpdate(AppUpdateCheckResult release, string downloadedZipPath)
+        public static void StageAndLaunchHotUpdate(AppUpdateCheckResult release, string downloadedPackagePath)
         {
             if (release == null) throw new ArgumentNullException("release");
-            if (string.IsNullOrWhiteSpace(downloadedZipPath) || !File.Exists(downloadedZipPath))
-                throw new FileNotFoundException("更新包文件不存在。", downloadedZipPath);
+            if (string.IsNullOrWhiteSpace(downloadedPackagePath) || !File.Exists(downloadedPackagePath))
+                throw new FileNotFoundException("更新包文件不存在。", downloadedPackagePath);
             if (!IsValidSha256(release.PackageSha256))
                 throw new InvalidDataException("更新包 SHA-256 无效。");
 
@@ -336,24 +350,29 @@ namespace LocalModelStudio.Updates
             var exeDir = Path.GetDirectoryName(currentExe);
             var isStandardLayout = string.Equals(Path.GetFileName(exeDir), "artifacts", StringComparison.OrdinalIgnoreCase);
             var installRoot = isStandardLayout ? Directory.GetParent(exeDir).FullName : exeDir;
+            var isDirectExe = downloadedPackagePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 
             Directory.CreateDirectory(UpdatesRoot);
             if (File.Exists(ErrorMarkerPath)) File.Delete(ErrorMarkerPath);
 
-            var scriptsDir = Path.Combine(UpdatesRoot, "scripts");
-            if (Directory.Exists(scriptsDir)) Directory.Delete(scriptsDir, true);
-            Directory.CreateDirectory(scriptsDir);
-
-            ExtractReleaseScripts(downloadedZipPath, scriptsDir);
-            var applyScript = Path.Combine(scriptsDir, "apply-update.ps1");
-            if (!File.Exists(applyScript))
+            var applyScript = "";
+            if (!isDirectExe)
             {
-                var localApply = Path.Combine(installRoot, "tools", "release", "apply-update.ps1");
-                if (File.Exists(localApply))
+                var scriptsDir = Path.Combine(UpdatesRoot, "scripts");
+                if (Directory.Exists(scriptsDir)) Directory.Delete(scriptsDir, true);
+                Directory.CreateDirectory(scriptsDir);
+
+                ExtractReleaseScripts(downloadedPackagePath, scriptsDir);
+                applyScript = Path.Combine(scriptsDir, "apply-update.ps1");
+                if (!File.Exists(applyScript))
                 {
-                    File.Copy(localApply, applyScript, true);
-                    var localRollback = Path.Combine(installRoot, "tools", "release", "rollback.ps1");
-                    if (File.Exists(localRollback)) File.Copy(localRollback, Path.Combine(scriptsDir, "rollback.ps1"), true);
+                    var localApply = Path.Combine(installRoot, "tools", "release", "apply-update.ps1");
+                    if (File.Exists(localApply))
+                    {
+                        File.Copy(localApply, applyScript, true);
+                        var localRollback = Path.Combine(installRoot, "tools", "release", "rollback.ps1");
+                        if (File.Exists(localRollback)) File.Copy(localRollback, Path.Combine(scriptsDir, "rollback.ps1"), true);
+                    }
                 }
             }
 
@@ -370,11 +389,12 @@ namespace LocalModelStudio.Updates
             var runnerPath = Path.Combine(UpdatesRoot, "run-hot-update.ps1");
             var runnerContent = BuildHotUpdateRunnerScript(
                 Process.GetCurrentProcess().Id,
-                downloadedZipPath,
+                downloadedPackagePath,
                 release.PackageSha256,
                 installRoot,
                 currentExe,
                 isStandardLayout,
+                isDirectExe,
                 applyScript,
                 ErrorMarkerPath);
             File.WriteAllText(runnerPath, runnerContent, new UTF8Encoding(true));
@@ -427,22 +447,24 @@ namespace LocalModelStudio.Updates
 
         private static string BuildHotUpdateRunnerScript(
             int parentPid,
-            string packageZip,
+            string packagePath,
             string expectedSha256,
             string installRoot,
             string currentExe,
             bool isStandardLayout,
+            bool isDirectExe,
             string applyScript,
             string errorMarkerPath)
         {
             var sb = new StringBuilder();
             sb.AppendLine("$ErrorActionPreference = 'Stop'");
             sb.AppendLine("$parentPid = " + parentPid);
-            sb.AppendLine("$packageZip = '" + Ps(packageZip) + "'");
+            sb.AppendLine("$packagePath = '" + Ps(packagePath) + "'");
             sb.AppendLine("$expectedSha256 = '" + Ps(expectedSha256) + "'");
             sb.AppendLine("$installRoot = '" + Ps(installRoot) + "'");
             sb.AppendLine("$currentExe = '" + Ps(currentExe) + "'");
             sb.AppendLine("$isStandard = " + (isStandardLayout ? "$true" : "$false"));
+            sb.AppendLine("$isDirectExe = " + (isDirectExe ? "$true" : "$false"));
             sb.AppendLine("$applyScript = '" + Ps(applyScript) + "'");
             sb.AppendLine("$errorMarker = '" + Ps(errorMarkerPath) + "'");
             sb.AppendLine();
@@ -459,16 +481,37 @@ namespace LocalModelStudio.Updates
             sb.AppendLine("Start-Sleep -Milliseconds 350");
             sb.AppendLine();
             sb.AppendLine("try {");
-            sb.AppendLine("    if ($isStandard -and (Test-Path -LiteralPath $applyScript -PathType Leaf)) {");
-            sb.AppendLine("        & $applyScript -PackageZip $packageZip -ExpectedSha256 $expectedSha256 -InstallRoot $installRoot | Out-Null");
+            sb.AppendLine("    if ($isDirectExe) {");
+            sb.AppendLine("        $actual = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash");
+            sb.AppendLine("        if (-not $actual.Equals($expectedSha256, [StringComparison]::OrdinalIgnoreCase)) { throw '更新包 SHA-256 校验失败。' }");
+            sb.AppendLine("        $hdr = [IO.File]::ReadAllBytes($packagePath)");
+            sb.AppendLine("        if ($hdr.Length -lt 2 -or $hdr[0] -ne 0x4D -or $hdr[1] -ne 0x5A) { throw '更新包不是有效的 Windows 可执行文件。' }");
+            sb.AppendLine("        $backupDir = Join-Path $installRoot ('backups\\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))");
+            sb.AppendLine("        $relExe = if ($isStandard) { 'artifacts\\LocalModelStudio.exe' } else { 'LocalModelStudio.exe' }");
+            sb.AppendLine("        $backupExe = Join-Path $backupDir $relExe");
+            sb.AppendLine("        try {");
+            sb.AppendLine("            if (Test-Path -LiteralPath $currentExe -PathType Leaf) {");
+            sb.AppendLine("                New-Item -ItemType Directory -Path (Split-Path -Parent $backupExe) -Force | Out-Null");
+            sb.AppendLine("                Copy-Item -LiteralPath $currentExe -Destination $backupExe -Force");
+            sb.AppendLine("                Set-Content -LiteralPath (Join-Path $backupDir 'backup.complete') -Value 'ok' -Encoding ASCII");
+            sb.AppendLine("            }");
+            sb.AppendLine("            Copy-Item -LiteralPath $packagePath -Destination $currentExe -Force");
+            sb.AppendLine("            Set-Content -LiteralPath (Join-Path $installRoot 'install.complete') -Value $actual.ToLowerInvariant() -Encoding ASCII");
+            sb.AppendLine("            $launchExe = $currentExe");
+            sb.AppendLine("        } catch {");
+            sb.AppendLine("            if (Test-Path -LiteralPath $backupExe -PathType Leaf) { Copy-Item -LiteralPath $backupExe -Destination $currentExe -Force }");
+            sb.AppendLine("            throw");
+            sb.AppendLine("        }");
+            sb.AppendLine("    } elseif ($isStandard -and (Test-Path -LiteralPath $applyScript -PathType Leaf)) {");
+            sb.AppendLine("        & $applyScript -PackagePath $packagePath -ExpectedSha256 $expectedSha256 -InstallRoot $installRoot | Out-Null");
             sb.AppendLine("        $launchExe = Join-Path $installRoot 'artifacts\\LocalModelStudio.exe'");
             sb.AppendLine("    } else {");
-            sb.AppendLine("        $actual = (Get-FileHash -LiteralPath $packageZip -Algorithm SHA256).Hash");
+            sb.AppendLine("        $actual = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash");
             sb.AppendLine("        if (-not $actual.Equals($expectedSha256, [StringComparison]::OrdinalIgnoreCase)) { throw '更新包 SHA-256 校验失败。' }");
             sb.AppendLine("        $stage = Join-Path $env:TEMP ('lms-hotupdate-' + [Guid]::NewGuid().ToString('N'))");
             sb.AppendLine("        $backupExe = $currentExe + '.bak'");
             sb.AppendLine("        try {");
-            sb.AppendLine("            Expand-Archive -LiteralPath $packageZip -DestinationPath $stage -Force");
+            sb.AppendLine("            Expand-Archive -LiteralPath $packagePath -DestinationPath $stage -Force");
             sb.AppendLine("            $newExe = Join-Path $stage 'artifacts\\LocalModelStudio.exe'");
             sb.AppendLine("            if (-not (Test-Path -LiteralPath $newExe -PathType Leaf)) { throw '更新包中缺少 LocalModelStudio.exe。' }");
             sb.AppendLine("            if (Test-Path -LiteralPath $currentExe -PathType Leaf) { Copy-Item -LiteralPath $currentExe -Destination $backupExe -Force }");
@@ -547,6 +590,13 @@ namespace LocalModelStudio.Updates
             http.DefaultRequestHeaders.UserAgent.ParseAdd(AppInfo.UserAgent);
             http.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
             return http;
+        }
+
+        private static bool IsSingleExecutableAsset(string name)
+        {
+            return string.Equals(name, "LocalModelStudio.exe", StringComparison.OrdinalIgnoreCase) ||
+                   (name.EndsWith("-win-x64.exe", StringComparison.OrdinalIgnoreCase) &&
+                    name.IndexOf("LocalModelStudio", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private static bool IsWindowsReleaseZip(string name)

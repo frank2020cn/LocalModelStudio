@@ -51,29 +51,19 @@ $commitBlock
 
 ---
 
-### 发行包说明
-- **安装包**：``$($manifest.package)``（``$sizeFormatted`` 字节）
+### 下载与校验信息
+- **应用程序**：``$($manifest.package)``（``$sizeFormatted`` 字节，单文件绿色版）
 - **清单文件**：``release-manifest.json``
 - **SHA-256**：``$($manifest.sha256)``
 
-> 注：本便携包仅包含管理程序、图标、内置中文 Web 界面、模型目录、模板及维护脚本，**不包含** GGUF 模型权重、``llama.cpp`` 运行时、托管实例、下载缓存或日志。
+> 注：发布物仅包含单个主程序文件，**不包含** GGUF 模型权重、``llama.cpp`` 运行时、托管实例、下载缓存或日志。
 
 ---
 
-### 在线热更新与手动安装
+### 安装与升级方式
 
-**已安装用户（应用内热更新）：**
-打开软件“4. 帮助与更新”页面，点击 **“立即在线更新”**，即可自动下载、校验 SHA-256、备份旧版本并重启完成更新。
-
-**首次安装（每用户安装，无需管理员权限）：**
-``````powershell
-.\tools\release\install.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256)
-``````
-
-**命令行覆盖更新（自动备份，不触碰模型与运行时）：**
-``````powershell
-.\tools\release\apply-update.ps1 -PackageZip .\$($manifest.package) -ExpectedSha256 $($manifest.sha256) -InstallRoot "`$env:LOCALAPPDATA\Programs\LocalModelStudio"
-``````
+- **首次使用**：直接下载下方 **``$($manifest.package)``**，放到任意文件夹后双击即可运行，无需解压多个目录或配置环境。
+- **在线升级**：已在使用的用户只需打开软件 **“4. 帮助与更新”** 页面，点击 **“立即在线更新”**，程序会自动下载、校验 SHA-256 并重启完成升级（不会影响已下载的模型和配置）；也可以直接下载新版 **``$($manifest.package)``** 覆盖原文件。
 "@
 
 $outFull = [IO.Path]::GetFullPath($OutputPath)

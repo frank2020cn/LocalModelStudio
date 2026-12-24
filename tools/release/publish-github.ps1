@@ -71,8 +71,8 @@ try {
     & (Join-Path $PSScriptRoot 'package-release.ps1') -Version $Version -OutputDirectory $releaseDir | Out-Null
     $manifestPath = Join-Path $releaseDir 'release-manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $zipPath = Join-Path $releaseDir $manifest.package
-    if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) { throw "Package zip not found: $zipPath" }
+    $packagePath = Join-Path $releaseDir $manifest.package
+    if (-not (Test-Path -LiteralPath $packagePath -PathType Leaf)) { throw "Package not found: $packagePath" }
 
     function Invoke-NativeQuiet([scriptblock]$Action) {
         $prevEap = $ErrorActionPreference
@@ -95,7 +95,7 @@ try {
             Tag = $tagName
             Branch = $currentBranch
             Commit = (& git rev-parse --short HEAD).Trim()
-            Package = $zipPath
+            Package = $packagePath
             Manifest = $manifestPath
             Sha256 = $manifest.sha256
             Size = $manifest.size
@@ -138,7 +138,7 @@ try {
         if (-not $UpdateExisting) {
             throw "GitHub Release $tagName already exists. Pass -UpdateExisting to replace assets and notes."
         }
-        & gh release upload $tagName $zipPath $manifestPath --clobber
+        & gh release upload $tagName $packagePath $manifestPath --clobber
         if ($LASTEXITCODE -ne 0) { throw 'Failed to upload assets to existing GitHub Release.' }
         $editArgs = @('release', 'edit', $tagName, '--title', "LocalModel Studio $tagName", '--notes-file', $NotesFile)
         if ($Draft) { $editArgs += '--draft' } else { $editArgs += '--draft=false' }
@@ -146,7 +146,7 @@ try {
         & gh @editArgs
         if ($LASTEXITCODE -ne 0) { throw 'Failed to update existing GitHub Release metadata.' }
     } else {
-        $createArgs = @('release', 'create', $tagName, $zipPath, $manifestPath, '--title', "LocalModel Studio $tagName", '--notes-file', $NotesFile)
+        $createArgs = @('release', 'create', $tagName, $packagePath, $manifestPath, '--title', "LocalModel Studio $tagName", '--notes-file', $NotesFile)
         if ($Draft) { $createArgs += '--draft' }
         if ($Prerelease) { $createArgs += '--prerelease' }
         & gh @createArgs

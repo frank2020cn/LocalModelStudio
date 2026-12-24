@@ -89,7 +89,9 @@ namespace LocalModelStudio.Automation
         {
             if (model.IsMoe && (model.Family ?? "").IndexOf("Qwen", StringComparison.OrdinalIgnoreCase) >= 0 && Path.GetFileName(modelPath).IndexOf("35B", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                var path = Path.Combine(DeploymentPaths.ProjectRoot, "templates", "peg-claude-compatible.jinja"); if (!File.Exists(path)) throw new FileNotFoundException("匹配的受控模板不存在。", path); return path;
+                var path = DeploymentPaths.EnsureControlledTemplatePath("peg-claude-compatible.jinja");
+                if (!File.Exists(path)) throw new FileNotFoundException("匹配的受控模板不存在。", path);
+                return path;
             }
             return null;
         }

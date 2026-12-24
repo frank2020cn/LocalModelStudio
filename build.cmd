@@ -8,6 +8,8 @@ if not exist "%OUT%" mkdir "%OUT%"
 
 "%CSC%" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32icon:"%ROOT%assets\app.ico" ^
   /resource:"%ROOT%catalogs\models.json",LocalModelStudio.catalogs.models.json ^
+  /resource:"%ROOT%assets\webui-zh\index.html",LocalModelStudio.assets.webui_zh.index.html ^
+  /resource:"%ROOT%templates\peg-claude-compatible.jinja",LocalModelStudio.templates.peg_claude_compatible.jinja ^
   /out:"%OUT%\LocalModelStudio.exe" ^
   /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll ^
   /reference:System.Windows.Forms.dll /reference:System.Management.dll ^

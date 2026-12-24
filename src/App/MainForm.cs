@@ -3910,12 +3910,13 @@ namespace LocalModelStudio.App
                 using (var downloader = new ResumableDownloader())
                 {
                     var reporter = new Progress<DownloadProgress>(p => BeginInvoke((Action)(() => { _summary.Text = "下载 vc_redist.x64.exe（" + p.Percentage + "%）"; })));
-                    await downloader.DownloadAsync(new DownloadRequest
-                    {
-                        Source = new Uri("https://aka.ms/vs/17/release/vc_redist.x64.exe"),
-                        Destination = dest,
-                        Segments = 1
-                    }, reporter, CancellationToken.None);
+                    await downloader.DownloadSignedInstallerAsync(
+                        new Uri("https://aka.ms/vs/17/release/vc_redist.x64.exe"),
+                        dest,
+                        1,
+                        "Microsoft",
+                        reporter,
+                        CancellationToken.None);
                 }
                 using (var process = Process.Start(new ProcessStartInfo(dest) { UseShellExecute = true }))
                 {

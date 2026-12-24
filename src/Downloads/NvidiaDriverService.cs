@@ -88,6 +88,13 @@ namespace LocalModelStudio.Downloads
 
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var uri = new Uri(info.DownloadUrl);
+            if (uri.Scheme != Uri.UriSchemeHttps ||
+                (!uri.Host.EndsWith(".nvidia.com", StringComparison.OrdinalIgnoreCase) &&
+                 !uri.Host.EndsWith(".geforce.com", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(uri.Host, "nvidia.com", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("NVIDIA 驱动下载地址不在官方域名范围内：" + uri.Host);
+            }
             var fileName = Path.GetFileName(uri.AbsolutePath);
             if (string.IsNullOrWhiteSpace(fileName)) fileName = "nvidia-driver-" + (info.Version ?? "latest") + ".exe";
 
@@ -98,12 +105,7 @@ namespace LocalModelStudio.Downloads
             using (var downloader = new ResumableDownloader())
             {
                 var reporter = new Progress<DownloadProgress>(p => { if (progress != null) progress("下载官方驱动 " + fileName, p.Percentage); });
-                await downloader.DownloadAsync(new DownloadRequest
-                {
-                    Source = uri,
-                    Destination = dest,
-                    Segments = 4
-                }, reporter, token).ConfigureAwait(false);
+                await downloader.DownloadSignedInstallerAsync(uri, dest, 4, "NVIDIA", reporter, token).ConfigureAwait(false);
             }
             return dest;
         }

@@ -15,6 +15,7 @@ namespace LocalModelStudio.Downloads
         public Uri Source { get; set; }
         public string Destination { get; set; }
         public string Sha256 { get; set; }
+        public bool AllowUncheckedHash { get; set; }
         public int Segments { get; set; }
         public DownloadRequest() { Segments = 4; }
     }
@@ -50,7 +51,8 @@ namespace LocalModelStudio.Downloads
             Validate(request);
             var directory = Path.GetDirectoryName(Path.GetFullPath(request.Destination));
             Directory.CreateDirectory(directory);
-            if (File.Exists(request.Destination))
+            var hasSha = !string.IsNullOrWhiteSpace(request.Sha256);
+            if (hasSha && File.Exists(request.Destination))
             {
                 try
                 {
@@ -69,6 +71,16 @@ namespace LocalModelStudio.Downloads
             var ranges = probe.Value;
             if (total <= 0) throw new InvalidDataException("下载源未提供有效 Content-Length。");
 
+            if (!hasSha && File.Exists(request.Destination))
+            {
+                try
+                {
+                    if (new FileInfo(request.Destination).Length == total) return;
+                }
+                catch { }
+                try { File.Delete(request.Destination); } catch { }
+            }
+
             var segments = ranges ? Math.Max(1, Math.Min(16, request.Segments)) : 1;
             var needSingleStreamFallback = false;
             try
@@ -85,6 +97,38 @@ namespace LocalModelStudio.Downloads
             if (needSingleStreamFallback)
             {
                 await DownloadSegmentsAsync(request, total, 1, false, progress, cancellationToken);
+            }
+        }
+
+        public async Task DownloadSignedInstallerAsync(
+            Uri source,
+            string destination,
+            int segments,
+            string expectedPublisherKeyword,
+            IProgress<DownloadProgress> progress,
+            CancellationToken cancellationToken)
+        {
+            var request = new DownloadRequest
+            {
+                Source = source,
+                Destination = destination,
+                AllowUncheckedHash = true,
+                Segments = segments
+            };
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                await DownloadAsync(request, progress, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    HashVerifier.VerifyAuthenticodePublisher(destination, expectedPublisherKeyword);
+                    return;
+                }
+                catch
+                {
+                    try { if (File.Exists(destination)) File.Delete(destination); } catch { }
+                    DeletePartialFiles(destination);
+                    if (attempt == 1) throw;
+                }
             }
         }
 
@@ -167,7 +211,10 @@ namespace LocalModelStudio.Downloads
                 using (var input = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, true))
                     await input.CopyToAsync(output, 1024 * 1024, cancellationToken);
             }
-            await HashVerifier.VerifyAsync(assembled, request.Sha256, cancellationToken);
+            if (new FileInfo(assembled).Length != total)
+                throw new EndOfStreamException("合并后文件长度与预期不一致。");
+            if (!string.IsNullOrWhiteSpace(request.Sha256))
+                await HashVerifier.VerifyAsync(assembled, request.Sha256, cancellationToken);
             if (File.Exists(request.Destination)) File.Delete(request.Destination);
             File.Move(assembled, request.Destination);
             foreach (var part in partPaths) File.Delete(part);
@@ -238,7 +285,7 @@ namespace LocalModelStudio.Downloads
             if (request == null || request.Source == null) throw new ArgumentNullException("request");
             if (request.Source.Scheme != Uri.UriSchemeHttp && request.Source.Scheme != Uri.UriSchemeHttps) throw new InvalidOperationException("仅支持 HTTP/HTTPS 下载源。");
             if (string.IsNullOrWhiteSpace(request.Destination)) throw new ArgumentException("下载目标不能为空。");
-            if (string.IsNullOrWhiteSpace(request.Sha256) || request.Sha256.Length != 64) throw new ArgumentException("必须提供 64 位 SHA-256。");
+            if (!request.AllowUncheckedHash && (string.IsNullOrWhiteSpace(request.Sha256) || request.Sha256.Length != 64)) throw new ArgumentException("必须提供 64 位 SHA-256。");
         }
 
         public static void DeletePartialFiles(string destination)
